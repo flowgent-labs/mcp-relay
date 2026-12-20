@@ -44,6 +44,17 @@ go run ./mcp-relay-proxy -config relay.yaml
 
 Point MCPFather at `http://127.0.0.1:8080/` inside the VM. The whitepaper includes a [command request and artifact response](docs/architecture/MCP-Relay-Whitepaper.md#3-mcpfather-command-request).
 
+### Command environment
+
+Export `MCP_RELAY_COMMAND_ENV_<NAME>` in the server's startup environment to make `$NAME` and `${NAME}` available in command arguments and allow injection through `params.env.NAME`. The server expands the requested value and checks it against the exported value. Each expanded argument stays one argv entry, `$$` is a literal dollar sign, and `HOME` comes from the execution account. Command result logs include injected keys and values, so export only values that can be logged.
+
+```sh
+export MCP_RELAY_COMMAND_ENV_KUBECONFIG="$HOME/.kube/config.gke.myproject_automation"
+export MCP_RELAY_COMMAND_ENV_KUBE_LOG_LEVEL=1
+```
+
+When the request omits `params.env.KUBECONFIG`, `kubectl` uses `KUBECONFIG` from the server's startup environment. [Configuration example](config/relay.example.yaml)
+
 ### Test
 
 ```sh

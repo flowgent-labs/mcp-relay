@@ -29,9 +29,10 @@ type Runner struct {
 }
 
 type params struct {
-	Shell   string   `json:"shell"`
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
+	Shell   string            `json:"shell"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
 	Output  struct {
 		Mode     string `json:"mode"`
 		Path     string `json:"path"`
@@ -102,9 +103,23 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 	if target == "" {
 		return nil, commandError("command is not allowlisted", "permission_denied", inlineResult{ExitCode: -1})
 	}
+	for i, arg := range p.Args {
+		expanded, err := expandCommandValue(arg)
+		if err != nil {
+			return nil, invalidParams(fmt.Sprintf("args[%d]: %v", i, err))
+		}
+		p.Args[i] = expanded
+	}
+	env, err := requestEnvironment(p.Env)
+	if err != nil {
+		return nil, commandError(err.Error(), "permission_denied", inlineResult{ExitCode: -1})
+	}
 	cmd, err := newCommand(p, target)
 	if err != nil {
 		return nil, commandError(err.Error(), reasonForStart(err), inlineResult{ExitCode: -1})
+	}
+	for key, value := range env {
+		cmd.Env = append(cmd.Env, key+"="+value)
 	}
 	cmd.Dir = r.projectDir
 
@@ -124,6 +139,9 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 	cmd.Stdout = io.MultiWriter(out, artifact)
 	cmd.Stderr = io.MultiWriter(errOut, artifact)
 
+	if len(env) != 0 {
+		entry.logger = entry.logger.With("env", env)
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(r.cfg.Timeout))
 	defer cancel()
 	started, err := runProcess(ctx, cmd)

@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +55,142 @@ func TestCommandFailures(t *testing.T) {
 	} {
 		result, err := r.Execute(context.Background(), commandParams(t, test.command, "inline", nil))
 		expectCommandError(t, result, err, test.reason)
+	}
+}
+
+func TestCommandKubeconfigEnvironment(t *testing.T) {
+	r, _ := testRunner(t, 0)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	kubectl := filepath.Join(dir, "kubectl")
+	if runtime.GOOS == "windows" {
+		kubectl += ".exe"
+	}
+	if err := os.Link(exe, kubectl); err != nil {
+		t.Fatal(err)
+	}
+	r.allowed["bash"]["kubectl"] = kubectl
+	fallback := filepath.Join(dir, "server.conf")
+	approved := dir + "/.kube/config.gke.myproject_automation"
+	const configured = "$HOME/.kube/config.gke.myproject_automation"
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("KUBECONFIG", fallback)
+	t.Setenv(commandEnvPrefix+"KUBECONFIG", approved)
+	t.Setenv(commandEnvPrefix+"KUBE_LOG_LEVEL", "1")
+	t.Setenv("UNSUPPORTED_ENV", "fixture")
+	for _, test := range []struct {
+		name, command, want string
+		env                 map[string]string
+	}{
+		{name: "server environment", command: "kubectl", want: fallback},
+		{name: "approved override", command: "kubectl", want: approved, env: map[string]string{"KUBECONFIG": approved}},
+		{name: "host home and log level", command: "kubectl", want: approved, env: map[string]string{"KUBECONFIG": configured, "KUBE_LOG_LEVEL": "1"}},
+		{name: "log level and server kubeconfig", command: "kubectl", want: fallback, env: map[string]string{"KUBE_LOG_LEVEL": "1"}},
+		{name: "braced host home", command: "kubectl", want: approved, env: map[string]string{"KUBECONFIG": "${HOME}/.kube/config.gke.myproject_automation"}},
+		{name: "unknown path variable", command: "kubectl", env: map[string]string{"KUBECONFIG": "$OTHER_DIR/.kube/config.gke.myproject_automation"}},
+		{name: "unapproved path", command: "kubectl", env: map[string]string{"KUBECONFIG": filepath.Join(dir, "other.conf")}},
+		{name: "unapproved variable", command: "kubectl", env: map[string]string{"KUBECONFIG": approved, "UNSUPPORTED_ENV": "fixture"}},
+		{name: "invalid log level", command: "kubectl", env: map[string]string{"KUBE_LOG_LEVEL": "verbose"}},
+		{name: "another executable", command: "helper", want: approved, env: map[string]string{"KUBECONFIG": approved}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "invoked")
+			req := commandParams(t, test.command, "kubeconfig", nil, marker)
+			req = withCommandTestEnv(t, req, test.env)
+			var logs bytes.Buffer
+			r.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			result, rpcErr := r.Execute(t.Context(), req)
+			lines := bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n"))
+			var last struct {
+				Env map[string]string `json:"env"`
+			}
+			if err := json.Unmarshal(lines[len(lines)-1], &last); err != nil {
+				t.Fatalf("decode command log: %v", err)
+			}
+			if test.want == "" {
+				expectCommandError(t, result, rpcErr, "permission_denied")
+				if len(last.Env) != 0 {
+					t.Fatalf("rejected environment appeared in command log: %v", last.Env)
+				}
+				if _, err := os.Stat(marker); !os.IsNotExist(err) {
+					t.Fatalf("rejected request started a process, stat error %v", err)
+				}
+				return
+			}
+			got, ok := result.(inlineResult)
+			wantOutput := test.want + "\n" + test.env["KUBE_LOG_LEVEL"]
+			if !ok || rpcErr != nil || got.ExitCode != 0 || got.Stdout != wantOutput {
+				t.Fatalf("child environment = %q, exit code %d, error %v, want %q", got.Stdout, got.ExitCode, rpcErr, wantOutput)
+			}
+			wantEnv := maps.Clone(test.env)
+			if _, ok := wantEnv["KUBECONFIG"]; ok {
+				wantEnv["KUBECONFIG"] = test.want
+			}
+			if !maps.Equal(last.Env, wantEnv) {
+				t.Fatalf("logged environment = %v, want %v", last.Env, wantEnv)
+			}
+		})
+	}
+}
+
+func withCommandTestEnv(t *testing.T, request relay.Request, env map[string]string) relay.Request {
+	t.Helper()
+	var p params
+	if err := json.Unmarshal(request.Params, &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Env = env
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Params = raw
+	return request
+}
+
+func TestCommandEnvironmentVariables(t *testing.T) {
+	r, _ := testRunner(t, 0)
+	const name = "RELAY_FIXTURE_LABEL"
+	req := commandParams(t, "helper", "getenv", nil, name)
+	t.Setenv(commandEnvPrefix+"LABEL", "two words")
+	t.Setenv(commandEnvPrefix+name, "prefix-two words/two words/$literal")
+	req = withCommandTestEnv(t, req, map[string]string{name: "prefix-$LABEL/${LABEL}/$$literal"})
+	result, rpcErr := r.Execute(t.Context(), req)
+	got, ok := result.(inlineResult)
+	if !ok || rpcErr != nil || got.ExitCode != 0 || got.Stdout != "prefix-two words/two words/$literal" {
+		t.Fatalf("unexpected child environment: %+v, error: %v", result, rpcErr)
+	}
+}
+
+func TestCommandArgumentVariables(t *testing.T) {
+	r, _ := testRunner(t, 0)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(commandEnvPrefix+"LABEL", "two words")
+	t.Setenv(commandEnvPrefix+"LITERAL", "$LABEL")
+	t.Setenv("UNCONFIGURED", "server-only")
+
+	req := commandParams(t, "helper", "args", nil, "$LABEL", "prefix-${LABEL}", "$HOME/data", "$$LABEL", "$LITERAL", "unchanged")
+	result, rpcErr := r.Execute(t.Context(), req)
+	got, ok := result.(inlineResult)
+	if !ok || rpcErr != nil || got.ExitCode != 0 {
+		t.Fatalf("unexpected command result: %+v, error: %v", result, rpcErr)
+	}
+	var args []string
+	want := []string{"two words", "prefix-two words", home + "/data", "$LABEL", "$LABEL", "unchanged"}
+	if err := json.Unmarshal([]byte(got.Stdout), &args); err != nil || !slices.Equal(args, want) {
+		t.Fatalf("child args = %q, want %q, error: %v", args, want, err)
+	}
+
+	req = commandParams(t, "helper", "args", nil, "$UNCONFIGURED")
+	result, rpcErr = r.Execute(t.Context(), req)
+	if result != nil || rpcErr == nil || rpcErr.Code != -32602 {
+		t.Fatalf("unknown argument variable should fail before execution: %+v, error: %v", result, rpcErr)
 	}
 }
 
@@ -317,6 +455,17 @@ func TestCommandHelper(t *testing.T) {
 			fmt.Print(strings.Repeat("x", inlineLimit+100))
 		case "jsonl":
 			fmt.Print(artifactOutput)
+		case "args":
+			if err := json.NewEncoder(os.Stdout).Encode(args[1:]); err != nil {
+				os.Exit(2)
+			}
+		case "getenv":
+			fmt.Print(os.Getenv(args[1]))
+		case "kubeconfig":
+			if err := os.WriteFile(args[1], nil, 0600); err != nil {
+				os.Exit(2)
+			}
+			fmt.Printf("%s\n%s", os.Getenv("KUBECONFIG"), os.Getenv("KUBE_LOG_LEVEL"))
 		case "descendant":
 			child := exec.Command(os.Args[0], "-test.run=^TestCommandHelper$", "--", "child", args[1], args[2])
 			child.Stdout, child.Stderr = os.Stdout, os.Stderr

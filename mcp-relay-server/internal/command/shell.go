@@ -125,8 +125,7 @@ func newCommand(p params, target string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(target, p.Args...)
 	cmd.Env = commandEnvironment()
-	switch strings.ToLower(commandName(target)) {
-	case "kubectl":
+	if strings.EqualFold(commandName(target), "kubectl") {
 		if value, ok := os.LookupEnv("KUBECONFIG"); ok {
 			cmd.Env = append(cmd.Env, "KUBECONFIG="+value)
 		}
