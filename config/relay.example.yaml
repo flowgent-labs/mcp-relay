@@ -23,6 +23,7 @@ server:
   command:
     timeout: 30s
     file_max_bytes: 134217728  # 128 MiB
+    # Export MCP_RELAY_COMMAND_ENV_<NAME> when starting the server to expose <NAME> to command requests.
     # An explicit allowlist replaces the defaults. Use {} to disable commands.
     # The MCP caller owns the kubectl subcommand allowlist.
     allowlist:
