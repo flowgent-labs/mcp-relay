@@ -33,10 +33,12 @@ jobs:
           fetch-depth: 0
       - name: Verify source tree and find successful CI for this PR
         id: source
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           git fetch --no-tags origin "refs/pull/${PR}/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
@@ -44,14 +46,13 @@ jobs:
             echo "::error::The merge tree differs from the tested PR head."
             exit 1
           }
-          run=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f event=pull_request -f head_sha="$HEAD_SHA" -f per_page=100 |
-            jq -ce --argjson pr "$PR" --arg repo "$GITHUB_REPOSITORY" '
-              [.workflow_runs[] | select(.head_repository.full_name == $repo)
-                | select(any(.pull_requests[]?; .number == $pr))]
-              | max_by(.run_number)
-              | select(.status == "completed" and .conclusion == "success")
-              | {id, run_attempt}')
+          if ! run=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f head_sha="$HEAD_SHA" -f branch="$HEAD_REF" -f per_page=100 |
+            jq -ce --argjson pr "$PR" --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" \
+              --arg branch "$HEAD_REF" -f .github/scripts/select-release-ci.jq); then
+            echo "::error::No matching successful CI run for PR #$PR at $HEAD_SHA."
+            exit 1
+          fi
           echo "run_id=$(jq -r '.id' <<<"$run")" >> "$GITHUB_OUTPUT"
           echo "attempt=$(jq -r '.run_attempt' <<<"$run")" >> "$GITHUB_OUTPUT"
       - name: Determine release version
