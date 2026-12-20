@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +22,7 @@ import (
 const artifactOutput = "{\"timestamp\":\"first\"}\n{\"ts\":2}\n"
 
 func TestInlineCommandResults(t *testing.T) {
-	r, _ := testRunner(t, 0)
+	r, shared := testRunner(t, 0)
 	for _, test := range []struct {
 		mode string
 		code int
@@ -32,9 +34,13 @@ func TestInlineCommandResults(t *testing.T) {
 		{"large", 0, strings.Repeat("x", inlineLimit), ""},
 	} {
 		result, rpcErr := r.Execute(context.Background(), commandParams(t, "helper", test.mode, nil))
-		want := inlineResult{ExitCode: test.code, Stdout: test.out, Stderr: test.err}
-		if got, ok := result.(inlineResult); rpcErr != nil || !ok || got != want {
-			t.Errorf("%s: got type %T and error %v", test.mode, result, rpcErr)
+		got, ok := result.(inlineResult)
+		if rpcErr != nil || !ok || got.ExitCode != test.code || got.Stdout != test.out || got.Stderr != test.err {
+			t.Fatalf("%s: got type %T and error %v", test.mode, result, rpcErr)
+		}
+		body := readArtifact(t, r, shared, got.Artifact)
+		if !strings.Contains(body, test.out) || !strings.Contains(body, test.err) {
+			t.Fatalf("%s: artifact is missing command output", test.mode)
 		}
 	}
 }
@@ -49,6 +55,142 @@ func TestCommandFailures(t *testing.T) {
 	} {
 		result, err := r.Execute(context.Background(), commandParams(t, test.command, "inline", nil))
 		expectCommandError(t, result, err, test.reason)
+	}
+}
+
+func TestCommandKubeconfigEnvironment(t *testing.T) {
+	r, _ := testRunner(t, 0)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	kubectl := filepath.Join(dir, "kubectl")
+	if runtime.GOOS == "windows" {
+		kubectl += ".exe"
+	}
+	if err := os.Link(exe, kubectl); err != nil {
+		t.Fatal(err)
+	}
+	r.allowed["bash"]["kubectl"] = kubectl
+	fallback := filepath.Join(dir, "server.conf")
+	approved := dir + "/.kube/config.gke.myproject_automation"
+	const configured = "$HOME/.kube/config.gke.myproject_automation"
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("KUBECONFIG", fallback)
+	t.Setenv(commandEnvPrefix+"KUBECONFIG", approved)
+	t.Setenv(commandEnvPrefix+"KUBE_LOG_LEVEL", "1")
+	t.Setenv("UNSUPPORTED_ENV", "fixture")
+	for _, test := range []struct {
+		name, command, want string
+		env                 map[string]string
+	}{
+		{name: "server environment", command: "kubectl", want: fallback},
+		{name: "approved override", command: "kubectl", want: approved, env: map[string]string{"KUBECONFIG": approved}},
+		{name: "host home and log level", command: "kubectl", want: approved, env: map[string]string{"KUBECONFIG": configured, "KUBE_LOG_LEVEL": "1"}},
+		{name: "log level and server kubeconfig", command: "kubectl", want: fallback, env: map[string]string{"KUBE_LOG_LEVEL": "1"}},
+		{name: "braced host home", command: "kubectl", want: approved, env: map[string]string{"KUBECONFIG": "${HOME}/.kube/config.gke.myproject_automation"}},
+		{name: "unknown path variable", command: "kubectl", env: map[string]string{"KUBECONFIG": "$OTHER_DIR/.kube/config.gke.myproject_automation"}},
+		{name: "unapproved path", command: "kubectl", env: map[string]string{"KUBECONFIG": filepath.Join(dir, "other.conf")}},
+		{name: "unapproved variable", command: "kubectl", env: map[string]string{"KUBECONFIG": approved, "UNSUPPORTED_ENV": "fixture"}},
+		{name: "invalid log level", command: "kubectl", env: map[string]string{"KUBE_LOG_LEVEL": "verbose"}},
+		{name: "another executable", command: "helper", want: approved, env: map[string]string{"KUBECONFIG": approved}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "invoked")
+			req := commandParams(t, test.command, "kubeconfig", nil, marker)
+			req = withCommandTestEnv(t, req, test.env)
+			var logs bytes.Buffer
+			r.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			result, rpcErr := r.Execute(t.Context(), req)
+			lines := bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n"))
+			var last struct {
+				Env map[string]string `json:"env"`
+			}
+			if err := json.Unmarshal(lines[len(lines)-1], &last); err != nil {
+				t.Fatalf("decode command log: %v", err)
+			}
+			if test.want == "" {
+				expectCommandError(t, result, rpcErr, "permission_denied")
+				if len(last.Env) != 0 {
+					t.Fatalf("rejected environment appeared in command log: %v", last.Env)
+				}
+				if _, err := os.Stat(marker); !os.IsNotExist(err) {
+					t.Fatalf("rejected request started a process, stat error %v", err)
+				}
+				return
+			}
+			got, ok := result.(inlineResult)
+			wantOutput := test.want + "\n" + test.env["KUBE_LOG_LEVEL"]
+			if !ok || rpcErr != nil || got.ExitCode != 0 || got.Stdout != wantOutput {
+				t.Fatalf("child environment = %q, exit code %d, error %v, want %q", got.Stdout, got.ExitCode, rpcErr, wantOutput)
+			}
+			wantEnv := maps.Clone(test.env)
+			if _, ok := wantEnv["KUBECONFIG"]; ok {
+				wantEnv["KUBECONFIG"] = test.want
+			}
+			if !maps.Equal(last.Env, wantEnv) {
+				t.Fatalf("logged environment = %v, want %v", last.Env, wantEnv)
+			}
+		})
+	}
+}
+
+func withCommandTestEnv(t *testing.T, request relay.Request, env map[string]string) relay.Request {
+	t.Helper()
+	var p params
+	if err := json.Unmarshal(request.Params, &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Env = env
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Params = raw
+	return request
+}
+
+func TestCommandEnvironmentVariables(t *testing.T) {
+	r, _ := testRunner(t, 0)
+	const name = "RELAY_FIXTURE_LABEL"
+	req := commandParams(t, "helper", "getenv", nil, name)
+	t.Setenv(commandEnvPrefix+"LABEL", "two words")
+	t.Setenv(commandEnvPrefix+name, "prefix-two words/two words/$literal")
+	req = withCommandTestEnv(t, req, map[string]string{name: "prefix-$LABEL/${LABEL}/$$literal"})
+	result, rpcErr := r.Execute(t.Context(), req)
+	got, ok := result.(inlineResult)
+	if !ok || rpcErr != nil || got.ExitCode != 0 || got.Stdout != "prefix-two words/two words/$literal" {
+		t.Fatalf("unexpected child environment: %+v, error: %v", result, rpcErr)
+	}
+}
+
+func TestCommandArgumentVariables(t *testing.T) {
+	r, _ := testRunner(t, 0)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(commandEnvPrefix+"LABEL", "two words")
+	t.Setenv(commandEnvPrefix+"LITERAL", "$LABEL")
+	t.Setenv("UNCONFIGURED", "server-only")
+
+	req := commandParams(t, "helper", "args", nil, "$LABEL", "prefix-${LABEL}", "$HOME/data", "$$LABEL", "$LITERAL", "unchanged")
+	result, rpcErr := r.Execute(t.Context(), req)
+	got, ok := result.(inlineResult)
+	if !ok || rpcErr != nil || got.ExitCode != 0 {
+		t.Fatalf("unexpected command result: %+v, error: %v", result, rpcErr)
+	}
+	var args []string
+	want := []string{"two words", "prefix-two words", home + "/data", "$LABEL", "$LABEL", "unchanged"}
+	if err := json.Unmarshal([]byte(got.Stdout), &args); err != nil || !slices.Equal(args, want) {
+		t.Fatalf("child args = %q, want %q, error: %v", args, want, err)
+	}
+
+	req = commandParams(t, "helper", "args", nil, "$UNCONFIGURED")
+	result, rpcErr = r.Execute(t.Context(), req)
+	if result != nil || rpcErr == nil || rpcErr.Code != -32602 {
+		t.Fatalf("unknown argument variable should fail before execution: %+v, error: %v", result, rpcErr)
 	}
 }
 
@@ -104,8 +246,8 @@ func TestFileOutput(t *testing.T) {
 		lineCount int64
 		code      int
 	}{
-		{"complete", "jsonl", 0, artifactOutput, "jsonl warning", 2, 0},
-		{"partial", "jsonl", int64(len(artifactOutput) - 4), artifactOutput[:len(artifactOutput)-4], "jsonl warning", 1, 0},
+		{"complete", "jsonl", 0, artifactOutput, "", 2, 0},
+		{"partial", "jsonl", int64(len(artifactOutput) - 4), artifactOutput[:len(artifactOutput)-4], "", 1, 0},
 		{"nonzero", "exit", 0, "before exit", "failure", 1, 7},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -117,9 +259,8 @@ func TestFileOutput(t *testing.T) {
 				t.Fatalf("file result: %+v, %+v", value, rpcErr)
 			}
 			stats := result.Artifact
-			host := filepath.Join(root, filepath.FromSlash(path))
-			if stats.HostPath != host || stats.VMPath != "/vm/shared/"+path || stats.LineCount != test.lineCount ||
-				stats.SizeBytes != int64(len(test.data)) || stats.Truncated != (test.max != 0) {
+			if !strings.HasSuffix(stats.HostPath, ".jsonl") || stats.LineCount != test.lineCount ||
+				stats.SizeBytes != int64(len(test.data)+len(test.stderr)) || stats.Truncated != (test.max != 0) {
 				t.Fatalf("metadata: %+v", stats)
 			}
 			if stats.Truncated && (stats.NextCursor == nil || *stats.NextCursor != test.max) {
@@ -137,12 +278,33 @@ func TestFileOutput(t *testing.T) {
 					t.Fatalf("timestamps: first=%s last=%s", stats.FirstTimestamp, stats.LastTimestamp)
 				}
 			}
-			contents, err := os.ReadFile(host)
-			if err != nil || string(contents) != test.data {
-				t.Fatalf("artifact = %q, %v", contents, err)
+			body := readArtifact(t, r, root, &stats)
+			if body != test.data+test.stderr && body != test.stderr+test.data {
+				t.Fatalf("combined artifact = %q", body)
 			}
 		})
 	}
+}
+
+func readArtifact(t *testing.T, r *Runner, shared string, stats *metadata) string {
+	t.Helper()
+	if stats == nil {
+		t.Fatal("command did not return an artifact")
+	}
+	name := filepath.Base(stats.HostPath)
+	if filepath.Dir(stats.HostPath) != r.artifacts.inbox.Name() || !strings.HasPrefix(name, "cmd-test_") ||
+		stats.VMPath != "/vm/shared/artifacts/"+name {
+		t.Fatalf("incorrect artifact paths: %+v", stats)
+	}
+	host, err := os.ReadFile(stats.HostPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm, err := os.ReadFile(filepath.Join(shared, "artifacts", name))
+	if err != nil || !bytes.Equal(vm, host) {
+		t.Fatalf("VM copy does not match: %v", err)
+	}
+	return string(host)
 }
 
 func TestFileOutputFailures(t *testing.T) {
@@ -159,13 +321,10 @@ func TestFileOutputFailures(t *testing.T) {
 	if result != nil || rpcErr == nil || rpcErr.Code != -32602 {
 		t.Fatalf("accepted path traversal: %+v, %+v", result, rpcErr)
 	}
-	if err := os.Mkdir(filepath.Join(root, "artifacts", "target"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	output["path"] = "target"
+	output["path"] = "target.bad!"
 	result, rpcErr = r.Execute(context.Background(), commandParams(t, "helper", "jsonl", output))
-	if result != nil || rpcErr == nil || rpcErr.Code != -32000 {
-		t.Fatalf("overwrote directory with artifact: %+v, %+v", result, rpcErr)
+	if result != nil || rpcErr == nil || rpcErr.Code != -32602 {
+		t.Fatalf("accepted invalid extension: %+v, %+v", result, rpcErr)
 	}
 }
 
@@ -176,6 +335,10 @@ func TestCommandTimeoutKillsChild(t *testing.T) {
 	p := commandParams(t, "helper", "descendant", nil, started, finished)
 	result, rpcErr := r.Execute(context.Background(), p)
 	expectCommandError(t, result, rpcErr, "timeout")
+	failure, ok := rpcErr.Data.(commandFailure)
+	if !ok || !strings.Contains(readArtifact(t, r, root, failure.Artifact), "child ready") {
+		t.Fatalf("timeout did not retain partial output: %+v", rpcErr)
+	}
 	if _, err := os.Stat(started); err != nil {
 		t.Fatalf("child did not start: %v", err)
 	}
@@ -185,24 +348,38 @@ func TestCommandTimeoutKillsChild(t *testing.T) {
 	}
 }
 
-func TestMapVMPath(t *testing.T) {
-	for _, test := range []struct{ host, artifact, want string }{
-		{`C:\workspace\proj\.bridge`, `c:\workspace\proj\.bridge\artifacts\req-001.jsonl`, "/mnt/share/artifacts/req-001.jsonl"},
-		{`\\host\volume\.bridge`, `\\host\volume\.bridge\artifacts\req-001.jsonl`, "/mnt/share/artifacts/req-001.jsonl"},
-		{"/tmp/.bridge", "/tmp/.bridge/artifacts/nested/result.txt", "/mnt/share/artifacts/nested/result.txt"},
-		{"/tmp/.bridge", "/tmp/.bridge-old/artifacts/result.txt", ""},
-		{"/tmp/.bridge", "/tmp/.bridge/../outside/result.txt", ""},
-	} {
-		got, err := mapVMPath(test.host, "/mnt/share", test.artifact)
-		if got != test.want || (err == nil) != (test.want != "") {
-			t.Errorf("mapVMPath(%q, %q) = %q, %v", test.host, test.artifact, got, err)
-		}
+func TestArtifactNameUsesHostOffset(t *testing.T) {
+	at := time.Date(2026, time.January, 2, 3, 4, 5, 6*int(time.Millisecond), time.FixedZone("test", 5*3600+30*60))
+	id := artifactRequestID(json.RawMessage(`"job/42"`))
+	if got := artifactName(id, ".log", at, false); got != "job_42_20260102T030405006+05:30.log" {
+		t.Errorf("POSIX filename = %q", got)
+	}
+	if got := artifactName(id, ".log", at, true); got != "job_42_20260102T030405006+0530.log" {
+		t.Errorf("Windows filename = %q", got)
+	}
+}
+
+func TestArtifactNameReservationKeepsExistingFile(t *testing.T) {
+	r, _ := testRunner(t, 0)
+	at := time.Now()
+	first, err := r.artifacts.reserveName("same-id", ".log", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := r.artifacts.reserveName("same-id", ".log", at)
+	if err != nil || second == first {
+		t.Fatalf("first = %q, second = %q, err = %v", first, second, err)
 	}
 }
 
 func testRunner(t *testing.T, timeout time.Duration) (*Runner, string) {
 	t.Helper()
-	root := t.TempDir()
+	inbox := t.TempDir()
+	project := filepath.Join(inbox, "demo")
+	root := filepath.Join(project, ".cache")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +388,7 @@ func testRunner(t *testing.T, timeout time.Duration) (*Runner, string) {
 	if runtime.GOOS == "windows" {
 		missing += ".exe"
 	}
-	runner, err := NewRunner(relay.SharedRoot{Host: root, VM: "/vm/shared"}, root, Config{
+	runner, err := NewRunner(relay.SharedRoot{Host: root, VM: "/vm/shared"}, inbox, project, Config{
 		Timeout:   relay.Duration(timeout),
 		Allowlist: map[string][]string{"bash": {exe, missing}},
 	}, slog.New(slog.DiscardHandler))
@@ -238,7 +415,7 @@ func commandParams(t *testing.T, command, mode string, output any, extra ...stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	return relay.Request{Method: "vtools/cmd/exec", Params: p}
+	return relay.Request{ID: json.RawMessage(`"cmd-test"`), Method: "vtools/cmd/exec", Params: p}
 }
 
 func expectCommandError(t *testing.T, result any, rpcErr *relay.RPCError, reason string) {
@@ -278,7 +455,17 @@ func TestCommandHelper(t *testing.T) {
 			fmt.Print(strings.Repeat("x", inlineLimit+100))
 		case "jsonl":
 			fmt.Print(artifactOutput)
-			fmt.Fprint(os.Stderr, "jsonl warning")
+		case "args":
+			if err := json.NewEncoder(os.Stdout).Encode(args[1:]); err != nil {
+				os.Exit(2)
+			}
+		case "getenv":
+			fmt.Print(os.Getenv(args[1]))
+		case "kubeconfig":
+			if err := os.WriteFile(args[1], nil, 0600); err != nil {
+				os.Exit(2)
+			}
+			fmt.Printf("%s\n%s", os.Getenv("KUBECONFIG"), os.Getenv("KUBE_LOG_LEVEL"))
 		case "descendant":
 			child := exec.Command(os.Args[0], "-test.run=^TestCommandHelper$", "--", "child", args[1], args[2])
 			child.Stdout, child.Stderr = os.Stdout, os.Stderr
@@ -286,6 +473,7 @@ func TestCommandHelper(t *testing.T) {
 				os.Exit(2)
 			}
 		case "child":
+			fmt.Fprint(os.Stderr, "child ready")
 			if err := os.WriteFile(args[1], nil, 0600); err != nil {
 				os.Exit(2)
 			}

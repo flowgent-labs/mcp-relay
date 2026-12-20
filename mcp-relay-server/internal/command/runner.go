@@ -29,9 +29,10 @@ type Runner struct {
 }
 
 type params struct {
-	Shell   string   `json:"shell"`
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
+	Shell   string            `json:"shell"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
 	Output  struct {
 		Mode     string `json:"mode"`
 		Path     string `json:"path"`
@@ -40,9 +41,10 @@ type params struct {
 }
 
 type inlineResult struct {
-	ExitCode int    `json:"exit_code"`
-	Stdout   string `json:"stdout"`
-	Stderr   string `json:"stderr"`
+	ExitCode int       `json:"exit_code"`
+	Stdout   string    `json:"stdout"`
+	Stderr   string    `json:"stderr"`
+	Artifact *metadata `json:"artifact,omitempty"`
 }
 
 type fileResult struct {
@@ -51,7 +53,7 @@ type fileResult struct {
 	Artifact metadata `json:"artifact"`
 }
 
-func NewRunner(shared relay.SharedRoot, projectDir string, cfg Config, logger *slog.Logger) (*Runner, error) {
+func NewRunner(shared relay.SharedRoot, inboxDir, projectDir string, cfg Config, logger *slog.Logger) (*Runner, error) {
 	cfg = cfg.WithDefaults()
 	if cfg.FileMaxBytes < 0 {
 		return nil, errors.New("server.command.file_max_bytes must be positive")
@@ -60,14 +62,14 @@ func NewRunner(shared relay.SharedRoot, projectDir string, cfg Config, logger *s
 	if err != nil {
 		return nil, err
 	}
-	artifacts, err := newArtifactStore(shared)
+	artifacts, err := newArtifactStore(inboxDir, shared)
 	if err != nil {
 		return nil, err
 	}
 	return &Runner{cfg: cfg, projectDir: projectDir, allowed: allowed, artifacts: artifacts, logger: logger}, nil
 }
 
-func (r *Runner) Close() error { return r.artifacts.root.Close() }
+func (r *Runner) Close() error { return r.artifacts.close() }
 
 func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any, rpcErr *relay.RPCError) {
 	var p params
@@ -84,7 +86,7 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		started: time.Now(), exitCode: -1, stdout: out, stderr: errOut,
 	}
 	entry.logger.Info("command received")
-	defer func() { entry.finish(value, rpcErr) }()
+	defer func() { entry.finish(rpcErr) }()
 
 	p.Shell = normalizeShell(p.Shell)
 	if parseErr != nil || p.Command == "" || !validShell(p.Shell) {
@@ -101,31 +103,45 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 	if target == "" {
 		return nil, commandError("command is not allowlisted", "permission_denied", inlineResult{ExitCode: -1})
 	}
+	for i, arg := range p.Args {
+		expanded, err := expandCommandValue(arg)
+		if err != nil {
+			return nil, invalidParams(fmt.Sprintf("args[%d]: %v", i, err))
+		}
+		p.Args[i] = expanded
+	}
+	env, err := requestEnvironment(p.Env)
+	if err != nil {
+		return nil, commandError(err.Error(), "permission_denied", inlineResult{ExitCode: -1})
+	}
 	cmd, err := newCommand(p, target)
 	if err != nil {
 		return nil, commandError(err.Error(), reasonForStart(err), inlineResult{ExitCode: -1})
 	}
+	for key, value := range env {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
 	cmd.Dir = r.projectDir
 
-	cmd.Stdout = out
-	cmd.Stderr = errOut
-	var artifact *artifactFile
-	if p.Output.Mode == "file" {
-		limit := p.Output.MaxBytes
-		if limit == 0 {
-			limit = r.cfg.FileMaxBytes
-		}
-		if !r.artifacts.validPath(p.Output.Path) {
-			return nil, invalidParams("output.path must be a relative artifact file path")
-		}
-		artifact, err = r.artifacts.create(p.Output.Path, limit)
-		if err != nil {
-			return nil, artifactError(err, inlineResult{ExitCode: -1})
-		}
-		defer artifact.discard()
-		cmd.Stdout = io.MultiWriter(out, &artifact.output)
+	extension, valid := artifactExtension(p.Output.Path)
+	if !valid {
+		return nil, invalidParams("output.path must be relative and use an alphanumeric extension")
 	}
+	limit := p.Output.MaxBytes
+	if limit == 0 {
+		limit = r.cfg.FileMaxBytes
+	}
+	artifact, err := r.artifacts.create(request.ID, extension, limit)
+	if err != nil {
+		return nil, artifactError(err, inlineResult{ExitCode: -1})
+	}
+	defer artifact.discard()
+	cmd.Stdout = io.MultiWriter(out, artifact)
+	cmd.Stderr = io.MultiWriter(errOut, artifact)
 
+	if len(env) != 0 {
+		entry.logger = entry.logger.With("env", env)
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(r.cfg.Timeout))
 	defer cancel()
 	started, err := runProcess(ctx, cmd)
@@ -134,6 +150,17 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		result.ExitCode = cmd.ProcessState.ExitCode()
 	}
 	entry.exitCode = result.ExitCode
+	if started {
+		if artifact.output.err != nil {
+			return nil, artifactError(artifact.output.err, result)
+		}
+		stats, publishErr := artifact.publish()
+		if publishErr != nil {
+			return nil, artifactError(publishErr, result)
+		}
+		result.Artifact = &stats
+		entry.artifact = &stats
+	}
 	var exitErr *exec.ExitError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -142,18 +169,12 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		return nil, commandError("command canceled", "canceled", result)
 	case !started:
 		return nil, commandError(err.Error(), reasonForStart(err), result)
-	case artifact != nil && artifact.output.err != nil:
-		return nil, artifactError(artifact.output.err, result)
 	case err != nil && !errors.As(err, &exitErr):
 		return nil, commandError(err.Error(), "execution_failed", result)
-	case artifact == nil:
+	case p.Output.Mode == "inline":
 		return result, nil
 	}
-	stats, err := artifact.publish()
-	if err != nil {
-		return nil, artifactError(err, result)
-	}
-	return fileResult{ExitCode: result.ExitCode, Stderr: result.Stderr, Artifact: stats}, nil
+	return fileResult{ExitCode: result.ExitCode, Stderr: result.Stderr, Artifact: *result.Artifact}, nil
 }
 
 func invalidParams(message string) *relay.RPCError {

@@ -6,10 +6,24 @@ server_ref="${IMAGE_PREFIX}-server@${SERVER_DIGEST}"
 registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
 chart="mcp-relay-charts-${CHART_VERSION}.tgz"
 
+proxy_index=$(docker buildx imagetools inspect "$proxy_ref" --raw)
+server_index=$(docker buildx imagetools inspect "$server_ref" --raw)
+
+platform_digest() {
+  jq -er --arg arch "$1" '
+    [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest]
+    | if length == 1 then .[0] else error("expected one Linux manifest for " + $arch) end
+  '
+}
+
 for platform in linux/amd64 linux/arm64; do
-  docker pull --platform "$platform" "$proxy_ref"
-  docker pull --platform "$platform" "$server_ref"
-  MCP_RELAY_TEST_PLATFORM="$platform" bash deploy/docker/smoke.sh "$proxy_ref" "$server_ref"
+  proxy_digest=$(platform_digest "${platform#linux/}" <<<"$proxy_index")
+  server_digest=$(platform_digest "${platform#linux/}" <<<"$server_index")
+  proxy_platform_ref="${IMAGE_PREFIX}-proxy@$proxy_digest"
+  server_platform_ref="${IMAGE_PREFIX}-server@$server_digest"
+  docker pull --platform "$platform" "$proxy_platform_ref"
+  docker pull --platform "$platform" "$server_platform_ref"
+  MCP_RELAY_TEST_PLATFORM="$platform" bash deploy/docker/smoke.sh "$proxy_platform_ref" "$server_platform_ref"
 done
 
 work=$(mktemp -d)

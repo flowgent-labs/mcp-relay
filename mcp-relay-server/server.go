@@ -37,7 +37,7 @@ func newServer(ctx context.Context, cfg relay.Config, projectDir string, shared 
 		return nil, err
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("project", filepath.Base(projectDir))
-	commands, err := command.NewRunner(shared, projectDir, cfg.Server.Command, logger)
+	commands, err := command.NewRunner(shared, cfg.Queue.InboxRootOnHost, projectDir, cfg.Server.Command, logger)
 	if err != nil {
 		return nil, err
 	}

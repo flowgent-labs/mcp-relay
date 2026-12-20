@@ -1,0 +1,76 @@
+# MCP Relay 架构白皮书
+
+| 说明 | 内容 |
+| --- | --- |
+| 范围 | VM 通信、宿主机命令、上游路由与产物交付 |
+| 其他语言 | [English](MCP-Relay-Whitepaper.md) |
+
+## 摘要与动机
+
+MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名单命令和命名 MCP 上游。Proxy 负责 HTTP 接入，server 负责宿主机执行。一份 server 可以发现多个项目并独立处理各自的队列。
+
+## 接口与实现
+
+### 1. 拓扑与角色
+
+![MCP Relay 架构图](assets/mcp-relay-architecture.svg)
+
+| 角色 | 职责 |
+| --- | --- |
+| MCPFather | 接收 OpenCode 等客户端的工具调用，将虚拟工具请求转发给 proxy，并可将返回的产物复制到自己的工作目录。 |
+| `mcp-relay-proxy` | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
+| `mcp-relay-server` | 扫描 `queue.inbox_root_on_host` 的直接子项目，为每个活跃项目维护一个 worker，并发布响应和产物。 |
+
+每个宿主机项目挂载到自己 VM 的 `/workspace`。Proxy 在项目下创建 `.cache/`，server 通过 `app.log` 发现项目。两端读取同一份 `relay.yaml`。 [配置示例](../../config/relay.example.yaml)
+
+### 2. 文件传输
+
+| `.cache/` 下的文件 | 用途 |
+| --- | --- |
+| `app.log` | Proxy 追加写入的请求记录 |
+| `app.out` | Server 追加写入的响应记录 |
+| `app.idx` | Server 的请求字节偏移 |
+| `app.out.idx` | Proxy 的响应字节偏移 |
+
+请求和响应分别推进。Worker 按项目内队列顺序处理，写完响应后才提交请求偏移。读取端等到完整换行后推进。提交前崩溃可能重放有副作用的命令。Proxy 等待超时返回 HTTP 504 和 JSON-RPC 错误 `-32000`。
+
+### 3. MCPFather 命令报文
+
+MCPFather 将虚拟工具配置为 `kind: command`，并向 relay 的 HTTP 入口转发 JSON-RPC 2.0 POST。以下请求使用默认的 `bash` 白名单。
+
+```json
+{
+  "jsonrpc": "2.0", "id": "cmd-001", "method": "vtools/cmd/exec",
+  "params": {
+    "shell": "bash", "command": "echo", "args": ["relay ready"],
+    "output": {"mode": "file", "path": "report.txt"}
+  }
+}
+```
+
+命令执行器在宿主机项目目录中启动白名单程序并独立传参。Server 将 stdout 与 stderr 合并成一个文件，原件写到宿主机 inbox 根目录，文件名包含请求 ID 和本地时间。相同内容发布到 `/workspace/.cache/artifacts/` 供 MCPFather 读取。Windows 文件名使用 `+0800` 这类时区格式。扩展名取自 `output.path`，默认为 `.log`。
+
+```json
+{
+  "jsonrpc": "2.0", "id": "cmd-001",
+  "result": {"exit_code": 0, "stderr": "", "artifact": {
+    "host_path": "/srv/projects/cmd-001_20261220T142300041+00:00.txt",
+    "vm_path": "/workspace/.cache/artifacts/cmd-001_20261220T142300041+00:00.txt",
+    "line_count": 1, "size_bytes": 12, "truncated": false, "next_cursor": null
+  }}
+}
+```
+
+Proxy 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.artifact.vm_path`。Inline 模式同时返回有限的 stdout 和 stderr。命令执行失败时使用 `error.data`，可发布的部分输出也会附带产物路径。
+
+### 4. 上游 MCP 路由
+
+`tools/call` 通过 `params._meta.upstream` 精确匹配已配置的上游名。缺失或未知名称返回 `-32602`。Server 按项目和上游分别维护 MCP 会话，默认开启 `strip_meta`，转发前移除路由字段。 [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+## 安全考虑
+
+收紧共享目录写入权限，并将 proxy 监听在可信入口。白名单程序以宿主机账号权限运行。敏感流量应配置显式的共享队列密钥。Git origin 可能公开，队列加密覆盖消息记录，产物文件依赖文件系统权限。
+
+## 参考实现与验证
+
+入口见 [proxy](../../mcp-relay-proxy/main.go)、[server](../../mcp-relay-server/main.go) 和[队列实现](../../queue/queue.go)。[测试命令](../../README.md#test)覆盖队列恢复、并发分发、上游路由与命令产物处理。

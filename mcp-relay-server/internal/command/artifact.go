@@ -12,23 +12,28 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"time"
 
 	"mcp-relay/relay"
 )
 
 type artifactStore struct {
-	root   *os.Root
-	shared relay.SharedRoot
-	dir    string
+	inbox *os.Root
+	vm    *os.Root
+	vmDir string
 }
 
 type artifactFile struct {
-	store  *artifactStore
-	file   *os.File
-	temp   string
-	target string
-	output limitedWriter
+	store     *artifactStore
+	file      *os.File
+	temp      string
+	requestID string
+	extension string
+	mu        sync.Mutex
+	output    limitedWriter
 }
 
 type metadata struct {
@@ -42,7 +47,7 @@ type metadata struct {
 	LastTimestamp  json.RawMessage `json:"last_timestamp,omitempty"`
 }
 
-func newArtifactStore(shared relay.SharedRoot) (artifactStore, error) {
+func newArtifactStore(inboxDir string, shared relay.SharedRoot) (artifactStore, error) {
 	if err := relay.CheckDirectory(shared.Host); err != nil {
 		return artifactStore{}, err
 	}
@@ -71,19 +76,40 @@ func newArtifactStore(shared relay.SharedRoot) (artifactStore, error) {
 	if !info.IsDir() {
 		return artifactStore{}, errors.New("artifact root must be a real directory")
 	}
-	root, err := parent.OpenRoot(dir)
-	return artifactStore{root: root, shared: shared, dir: dir}, err
+	vm, err := parent.OpenRoot(dir)
+	if err != nil {
+		return artifactStore{}, err
+	}
+	inbox, err := os.OpenRoot(inboxDir)
+	if err != nil {
+		vm.Close()
+		return artifactStore{}, err
+	}
+	return artifactStore{inbox: inbox, vm: vm, vmDir: path.Join(shared.VM, shared.Artifacts)}, nil
 }
 
-func (s *artifactStore) relativePath(name string) string {
+func (s *artifactStore) close() error {
+	return errors.Join(s.vm.Close(), s.inbox.Close())
+}
+
+func artifactExtension(name string) (string, bool) {
+	if name == "" {
+		return ".log", true
+	}
 	name = strings.ReplaceAll(name, "\\", "/")
-	return strings.TrimPrefix(name, s.shared.Artifacts+"/")
-}
-
-func (s *artifactStore) validPath(name string) bool {
-	relative := s.relativePath(name)
-	_, err := filepath.Localize(relative)
-	return err == nil && validLocalPath(relative)
+	if !validLocalPath(name) {
+		return "", false
+	}
+	ext := path.Ext(name)
+	if ext == "" {
+		return ".log", true
+	}
+	for _, c := range ext[1:] {
+		if !isASCIIAlphanumeric(c) {
+			return "", false
+		}
+	}
+	return ext, len(ext) <= 16
 }
 
 func validLocalPath(name string) bool {
@@ -98,23 +124,22 @@ func validLocalPath(name string) bool {
 	return true
 }
 
-func (s *artifactStore) create(name string, limit int64) (*artifactFile, error) {
-	target, err := filepath.Localize(s.relativePath(name))
-	if err != nil {
-		return nil, err
-	}
-	if err := s.root.MkdirAll(filepath.Dir(target), 0700); err != nil {
-		return nil, err
-	}
+func (s *artifactStore) create(id json.RawMessage, extension string, limit int64) (*artifactFile, error) {
 	temp := ".relay-output-" + rand.Text()
-	f, err := s.root.OpenFile(temp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	f, err := s.inbox.OpenFile(temp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, err
 	}
 	return &artifactFile{
-		store: s, file: f, temp: temp, target: target,
+		store: s, file: f, temp: temp, requestID: artifactRequestID(id), extension: extension,
 		output: limitedWriter{dst: f, remaining: limit},
 	}, nil
+}
+
+func (a *artifactFile) Write(p []byte) (int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.output.Write(p)
 }
 
 func (a *artifactFile) discard() {
@@ -122,21 +147,16 @@ func (a *artifactFile) discard() {
 		_ = a.file.Close()
 	}
 	if a.temp != "" {
-		_ = a.store.root.Remove(a.temp)
+		_ = a.store.inbox.Remove(a.temp)
 	}
 }
 
 func (a *artifactFile) publish() (metadata, error) {
-	host := filepath.Join(a.store.shared.Host, a.store.dir, a.target)
-	vm, err := mapVMPath(a.store.shared.Host, a.store.shared.VM, host)
-	if err != nil {
-		return metadata{}, err
-	}
 	stat, err := a.file.Stat()
 	if err != nil {
 		return metadata{}, err
 	}
-	stats := metadata{HostPath: host, VMPath: vm, SizeBytes: stat.Size(), Truncated: a.output.truncated}
+	stats := metadata{SizeBytes: stat.Size(), Truncated: a.output.truncated}
 	if stats.Truncated {
 		stats.NextCursor = &stats.SizeBytes
 	}
@@ -146,16 +166,130 @@ func (a *artifactFile) publish() (metadata, error) {
 	if err := a.file.Sync(); err != nil {
 		return metadata{}, err
 	}
+	vmTemp := ".relay-output-" + rand.Text()
+	if err := a.copyToVM(vmTemp, stat.Size()); err != nil {
+		return metadata{}, err
+	}
+	defer a.store.vm.Remove(vmTemp)
 	err = a.file.Close()
 	a.file = nil
 	if err != nil {
 		return metadata{}, err
 	}
-	if err := a.store.root.Rename(a.temp, a.target); err != nil {
+	name, err := a.store.reserveName(a.requestID, a.extension, time.Now())
+	if err != nil {
+		return metadata{}, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			_ = a.store.inbox.Remove(name)
+			_ = a.store.vm.Remove(name)
+		}
+	}()
+	if err := a.store.inbox.Rename(a.temp, name); err != nil {
 		return metadata{}, err
 	}
 	a.temp = ""
+	if err := a.store.vm.Rename(vmTemp, name); err != nil {
+		return metadata{}, err
+	}
+	published = true
+	stats.HostPath = filepath.Join(a.store.inbox.Name(), name)
+	stats.VMPath = path.Join(a.store.vmDir, name)
 	return stats, nil
+}
+
+func (a *artifactFile) copyToVM(name string, size int64) error {
+	f, err := a.store.vm.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, io.NewSectionReader(a.file, 0, size))
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		_ = a.store.vm.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// Reserve both paths so concurrent projects can use the same request IDs.
+func (s *artifactStore) reserveName(requestID, extension string, now time.Time) (string, error) {
+	for attempt := range 1000 {
+		name := artifactName(requestID, extension, now.Add(time.Duration(attempt)*time.Millisecond), runtime.GOOS == "windows")
+		if !filepath.IsLocal(name) {
+			name = "_" + name
+		}
+		if err := reserveFile(s.inbox, name); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+			return "", err
+		}
+		if err := reserveFile(s.vm, name); err != nil {
+			if cleanupErr := s.inbox.Remove(name); cleanupErr != nil {
+				return "", errors.Join(err, cleanupErr)
+			}
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+			return "", err
+		}
+		return name, nil
+	}
+	return "", errors.New("could not allocate a unique artifact name")
+}
+
+func reserveFile(root *os.Root, name string) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = root.Remove(name)
+		return err
+	}
+	return nil
+}
+
+func artifactName(id, extension string, at time.Time, windows bool) string {
+	zone := at.Format("-07:00")
+	if windows {
+		zone = at.Format("-0700")
+	}
+	return fmt.Sprintf("%s_%s%03d%s%s", id, at.Format("20060102T150405"), at.Nanosecond()/int(time.Millisecond), zone, extension)
+}
+
+func artifactRequestID(id json.RawMessage) string {
+	if len(id) == 0 {
+		return "notification"
+	}
+	var value string
+	if err := json.Unmarshal(id, &value); err != nil || string(id) == "null" {
+		value = string(id)
+	}
+	var safe strings.Builder
+	for _, c := range value {
+		if safe.Len() == 80 {
+			break
+		}
+		if isASCIIAlphanumeric(c) || c == '.' || c == '_' || c == '-' {
+			safe.WriteByte(byte(c))
+		} else {
+			safe.WriteByte('_')
+		}
+	}
+	if safe.Len() == 0 {
+		return "request"
+	}
+	return safe.String()
+}
+
+func isASCIIAlphanumeric(c rune) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 func collectStats(src io.Reader, stats *metadata) error {
@@ -207,23 +341,4 @@ func lineTimestamp(line []byte) json.RawMessage {
 		}
 	}
 	return nil
-}
-
-// mapVMPath substitutes the mount prefix at a path-component boundary.
-func mapVMPath(hostRoot, vmRoot, hostPath string) (string, error) {
-	windows := strings.HasPrefix(hostRoot, `\\`) || strings.HasPrefix(hostRoot, "//") ||
-		(len(hostRoot) > 1 && hostRoot[1] == ':')
-	if windows {
-		hostRoot = strings.ReplaceAll(hostRoot, "\\", "/")
-		hostPath = strings.ReplaceAll(hostPath, "\\", "/")
-	}
-	prefix := strings.TrimSuffix(path.Clean(hostRoot), "/") + "/"
-	hostPath = path.Clean(hostPath)
-	if len(hostPath) >= len(prefix) {
-		candidate := hostPath[:len(prefix)]
-		if candidate == prefix || (windows && strings.EqualFold(candidate, prefix)) {
-			return path.Join(vmRoot, hostPath[len(prefix):]), nil
-		}
-	}
-	return "", fmt.Errorf("artifact path %q is outside shared root %q", hostPath, hostRoot)
 }
