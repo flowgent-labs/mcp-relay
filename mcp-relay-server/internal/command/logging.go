@@ -12,9 +12,10 @@ type executionLog struct {
 	started        time.Time
 	exitCode       int
 	stdout, stderr *limitedWriter
+	artifact       *metadata
 }
 
-func (e executionLog) finish(result any, failure *relay.RPCError) {
+func (e executionLog) finish(failure *relay.RPCError) {
 	fields := []any{
 		"duration_ms", time.Since(e.started).Milliseconds(),
 		"exit_code", e.exitCode,
@@ -23,9 +24,9 @@ func (e executionLog) finish(result any, failure *relay.RPCError) {
 		"stdout_capture_truncated", e.stdout.truncated,
 		"stderr_capture_truncated", e.stderr.truncated,
 	}
-	if file, ok := result.(fileResult); ok {
-		fields = append(fields, "artifact_path", file.Artifact.HostPath,
-			"artifact_bytes", file.Artifact.SizeBytes, "artifact_truncated", file.Artifact.Truncated)
+	if e.artifact != nil {
+		fields = append(fields, "artifact_path", e.artifact.HostPath,
+			"artifact_bytes", e.artifact.SizeBytes, "artifact_truncated", e.artifact.Truncated)
 	}
 	if failure != nil {
 		reason := "invalid_params"

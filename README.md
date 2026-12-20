@@ -19,7 +19,7 @@
 | `queue.inbox_root_on_host` | `C:\workspace\my-project\` |
 | `queue.outbox_dir_on_vm` | `.cache/` |
 
-例如宿主机的 `C:\workspace\my-project\alpha\.cache\` 对应 alpha VM 的 `/workspace/.cache/`。server 发现该目录的 `app.log` 后开始处理，陆续写入响应和消费偏移。本地开发时，如果没有 `/workspace`，proxy 使用当前工作目录作为项目根目录。宿主机根目录应存在，非 Windows 宿主机可指定自己的绝对路径。
+例如宿主机的 `C:\workspace\my-project\alpha\.cache\` 对应 alpha VM 的 `/workspace/.cache/`。server 发现该目录的 `app.log` 后开始处理，陆续写入响应和消费偏移。本地开发时，如果没有 `/workspace`，proxy 使用当前工作目录作为项目根目录。宿主机根目录应存在，并允许 server 写入命令产物。非 Windows 宿主机可指定自己的绝对路径。
 
 | 文件 | 写入方 | 读取方 |
 | --- | --- | --- |
@@ -27,7 +27,7 @@
 | `app.out` | server | proxy |
 | `app.idx` | server | server |
 | `app.out.idx` | proxy | proxy |
-| `artifacts/` | server | VM |
+| `artifacts/` | server 写入 VM 可读副本 | VM |
 
 文件传输层支持全双工。请求和响应各用一条独立的追加日志和消费偏移。proxy 等待某条响应时，仍可接收并写入新的请求，也可按 ID 交付其他等待中的响应。每条日志可类比 Kafka 中一个单分区 topic。RPC 由 VM 侧发起，宿主机 worker 按请求队列顺序逐条处理。 [Kafka 分区日志](https://kafka.apache.org/protocol/)
 
@@ -95,11 +95,12 @@ server 为各项目的每个上游单独维护 MCP 会话，完成 `initialize` 
 {"jsonrpc":"2.0","id":"req-001","method":"vtools/cmd/exec","params":{"shell":"bash","command":"echo","args":["{\"timestamp\":\"2026-01-01T00:00:00Z\",\"message\":\"hello\"}"],"output":{"mode":"file","path":"artifacts/req-001.jsonl"}}}
 ```
 
-- 默认使用 `inline`，返回 `exit_code`、`stdout` 和 `stderr`。两个输出流各保留前 1 MiB。
-- `file` 将 stdout 写入产物目录，并在同一条响应中返回 `exit_code`、`stderr` 和 `artifact`。stderr 保留前 1 MiB。路径可写成 `req-001.jsonl` 或 `artifacts/req-001.jsonl`，也支持子目录。同一路径再次成功发布会替换文件。
-- 产物元数据包含 `host_path`、`vm_path`、`line_count`、`size_bytes`、`truncated`、`next_cursor`。VM 路径来自共享根前缀映射。对 JSON Lines，存在字符串或数值类型的 `timestamp`、`ts` 或 `time` 字段时，另返回按记录顺序取出的 `first_timestamp` 和 `last_timestamp`。
+- server 将 stdout 和 stderr 合并为同一个文件，原件直接写到 `queue.inbox_root_on_host`。文件名以请求 ID 开头，后接宿主机本地时间，精确到毫秒并带时区偏移，例如 `req-001_20260102T030405006+08:00.log`。Windows 用 `+0800` 这类文件名可用的格式。
+- server 将同名副本发布到对应项目的 `.cache/artifacts/`。proxy 在同一条响应里返回 `artifact.host_path` 和 `artifact.vm_path`，MCPFather 可以使用 `vm_path` 读取或复制文件。可通过 `output.path` 的扩展名选择文件格式，省略时为 `.log`。
+- 默认 `inline` 返回 `exit_code`、`stdout`、`stderr` 和 `artifact`。`file` 返回 `exit_code`、`stderr` 和 `artifact`。响应内嵌的输出流各保留前 1 MiB。
+- 产物元数据还包含 `line_count`、`size_bytes`、`truncated` 和 `next_cursor`。合并内容是 JSON Lines 且含有字符串或数值类型的 `timestamp`、`ts` 或 `time` 字段时，另返回 `first_timestamp` 和 `last_timestamp`。
 - `server.command.file_max_bytes` 默认 128 MiB，可用 `output.max_bytes` 为单次调用设更低上限。产物超过上限时保留字节前缀，`truncated` 为 `true`，`next_cursor` 为已写入的字节数。截断的最后一条未完整记录不计入行数或时间戳。完整文件的 `next_cursor` 为 `null`。
-- 正常退出会返回实际退出码，包括非零退出。启动失败、超时和权限拒绝返回 `-32000`，`error.data` 包含 `exit_code`、`stdout`、`stderr` 和 `reason`。默认命令超时为 `30s`。到时会终止 Unix 进程组或 Windows Job Object。
+- 正常退出会返回实际退出码，包括非零退出。启动失败、超时和权限拒绝返回 `-32000`，`error.data` 包含 `exit_code`、`stdout`、`stderr` 和 `reason`。已启动命令的部分输出会在可发布时通过 `error.data.artifact` 返回。默认命令超时为 `30s`，到时会终止 Unix 进程组或 Windows Job Object。
 
 宿主机 server 通过进程 stderr 输出 JSON 命令日志，可按 `project` 和 `request_id` 查找命令名、耗时、退出码、失败原因、输出字节数和产物信息。命令的 stderr 内容由对应的 JSON-RPC 响应返回。
 
