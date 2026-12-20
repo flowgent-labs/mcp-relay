@@ -1,0 +1,12 @@
+{{- $config := mergeOverwrite (deepCopy .Values.relayConfig) (dict
+    "queue" (dict "inbox_root_on_host" "/projects")
+    "proxy" (dict "listen" (printf "0.0.0.0:%d" (int .Values.service.port)))) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mcp-relay.name" . }}
+  labels:
+    {{- include "mcp-relay.selectorLabels" . | nindent 4 }}
+data:
+  relay.yaml: |
+    {{- toPrettyJson $config | nindent 4 }}

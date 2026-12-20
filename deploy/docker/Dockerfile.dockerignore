@@ -1,0 +1,11 @@
+*
+!go.mod
+!go.work
+!queue/
+!queue/**
+!relay/
+!relay/**
+!mcp-relay-proxy/
+!mcp-relay-proxy/**
+!mcp-relay-server/
+!mcp-relay-server/**

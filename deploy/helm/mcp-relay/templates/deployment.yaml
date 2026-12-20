@@ -1,0 +1,104 @@
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" .Values.project) }}
+{{- fail "project must be a single lowercase DNS label" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mcp-relay.name" . }}
+  labels:
+    {{- include "mcp-relay.selectorLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "mcp-relay.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "mcp-relay.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: prepare-project
+          image: "{{ .Values.image.repositoryPrefix }}-server:{{ .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/mkdir", "-p", "/projects/{{ .Values.project }}"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: projects
+              mountPath: /projects
+      containers:
+        {{- range $role := list "proxy" "server" }}
+        - name: {{ $role }}
+          image: "{{ $.Values.image.repositoryPrefix }}-{{ $role }}:{{ $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["-config", "/config/relay.yaml"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          {{- with $.Values.queueKeySecret }}
+          env:
+            - name: MCP_RELAY_QUEUE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: MCP_RELAY_QUEUE_KEY
+          {{- end }}
+          {{- if eq $role "proxy" }}
+          ports:
+            - name: http
+              containerPort: {{ $.Values.service.port }}
+          readinessProbe:
+            tcpSocket:
+              port: http
+          {{- else }}
+          {{- with $.Values.upstreamSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . | quote }}
+          {{- end }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: projects
+              {{- if eq $role "proxy" }}
+              mountPath: /workspace
+              subPath: {{ $.Values.project | quote }}
+              {{- else }}
+              mountPath: /projects
+              {{- end }}
+        {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "mcp-relay.name" . }}
+        - name: projects
+          {{- if .Values.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.existingClaim | quote }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

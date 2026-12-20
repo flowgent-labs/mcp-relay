@@ -1,0 +1,124 @@
+name: Pull Request
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: mcp-relay-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test and build both programs
+        run: |
+          go test -race ./... ./mcp-relay-proxy/... ./mcp-relay-server/...
+          go vet ./... ./mcp-relay-proxy/... ./mcp-relay-server/...
+          go build ./mcp-relay-proxy/... ./mcp-relay-server/...
+          GOOS=windows GOARCH=amd64 go build ./mcp-relay-proxy/... ./mcp-relay-server/...
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.0
+      - name: Lint and render the chart
+        run: |
+          helm lint deploy/helm/mcp-relay
+          helm template mcp-relay deploy/helm/mcp-relay >/dev/null
+
+  publish-dirty:
+    name: Publish dirty artifacts
+    needs: build-and-test
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Derive PR artifact versions
+        id: names
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base_version=$(awk '/^version:/ {print $2; exit}' deploy/helm/mcp-relay/Chart.yaml)
+          test -n "$base_version"
+          echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "dirty_tag=dirty-pr${PR}-${HEAD_SHA:0:12}-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "chart_version=${base_version}-dirty.pr${PR}.g${HEAD_SHA:0:12}.r${GITHUB_RUN_ID}.a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push proxy image by digest
+        id: proxy
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          target: proxy
+          platforms: linux/amd64,linux/arm64
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
+          outputs: type=image,name=${{ steps.names.outputs.image_prefix }}-proxy,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=mcp-relay-proxy
+          cache-to: type=gha,mode=max,scope=mcp-relay-proxy,ignore-error=true
+      - name: Push server image by digest
+        id: server
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          target: server
+          platforms: linux/amd64,linux/arm64
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
+          outputs: type=image,name=${{ steps.names.outputs.image_prefix }}-server,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=mcp-relay-server
+          cache-to: type=gha,mode=max,scope=mcp-relay-server,ignore-error=true
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.0
+      - name: Test exact image digests and publish dirty images and chart
+        env:
+          IMAGE_PREFIX: ${{ steps.names.outputs.image_prefix }}
+          DIRTY_TAG: ${{ steps.names.outputs.dirty_tag }}
+          CHART_VERSION: ${{ steps.names.outputs.chart_version }}
+          PROXY_DIGEST: ${{ steps.proxy.outputs.digest }}
+          SERVER_DIGEST: ${{ steps.server.outputs.digest }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-dirty.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcp-relay-promotion-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

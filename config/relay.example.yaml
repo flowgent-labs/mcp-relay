@@ -1,0 +1,31 @@
+# Shared configuration for the proxy and server.
+queue:
+  encrypt_key: ''  # Empty uses the project Git origin. MCP_RELAY_QUEUE_KEY takes precedence.
+  poll_interval: 500ms
+  outbox_dir_on_vm: .cache/  # Relative to /workspace and to each host project.
+  inbox_root_on_host: 'C:\workspace\my-project\'
+
+proxy:
+  listen: '127.0.0.1:8080'
+  timeout: 60s
+  poll_interval: 500ms  # Omit to inherit queue.poll_interval.
+
+server:
+  upstream:
+    timeout: 30s
+    strip_meta: true  # Remove only params._meta.upstream before forwarding.
+    # Enable forwarding by adding a named target.
+    # sonarqube:
+    #   url: https://sonarqube.example.com/mcp
+    #   auth_header: Authorization
+    #   auth_env: SONAR_TOKEN
+    #   strip_meta: false  # Optional override for this target.
+  command:
+    timeout: 30s
+    file_max_bytes: 134217728  # 128 MiB
+    # An explicit allowlist replaces the defaults. Use {} to disable commands.
+    # The MCP caller owns the kubectl subcommand allowlist.
+    allowlist:
+      bash: ["echo", "ls", "cat", "find", "grep", "gcloud", "kubectl"]
+      powershell: ["echo", "ls", "cat", "grep", "kubectl"]
+      windos: ["echo", "ls", "version", "kubectl"]  # Windows Command Prompt.

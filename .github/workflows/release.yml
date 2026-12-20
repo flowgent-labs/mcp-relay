@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+concurrency:
+  group: mcp-relay-release
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Verify merged PR and tested artifacts
+    if: github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.source.outputs.run_id }}
+      attempt: ${{ steps.source.outputs.attempt }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+      - name: Verify source tree and find successful CI for this PR
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "refs/pull/${PR}/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'FETCH_HEAD^{tree}')" || {
+            echo "::error::The merge tree differs from the tested PR head."
+            exit 1
+          }
+          run=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f head_sha="$HEAD_SHA" -f per_page=100 |
+            jq -ce --argjson pr "$PR" --arg repo "$GITHUB_REPOSITORY" '
+              [.workflow_runs[] | select(.head_repository.full_name == $repo)
+                | select(any(.pull_requests[]?; .number == $pr))]
+              | max_by(.run_number)
+              | select(.status == "completed" and .conclusion == "success")
+              | {id, run_attempt}')
+          echo "run_id=$(jq -r '.id' <<<"$run")" >> "$GITHUB_OUTPUT"
+          echo "attempt=$(jq -r '.run_attempt' <<<"$run")" >> "$GITHUB_OUTPUT"
+      - name: Determine release version
+        id: version
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          stable='^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'
+          tag=$(git tag --points-at HEAD --sort=-v:refname | awk -v pat="$stable" '$0 ~ pat && !found++')
+          if [[ -z "$tag" ]]; then
+            latest=$(git tag --sort=-v:refname | awk -v pat="$stable" '$0 ~ pat && !found++')
+            latest=${latest:-v0.0.0}
+            IFS=. read -r major minor patch <<<"${latest#v}"
+            if grep -qiE '^refactor(\([^)]+\))?:' <<<"$PR_TITLE"; then
+              major=$((major + 1)); minor=0; patch=0
+            elif grep -qiE '^feat(\([^)]+\))?:' <<<"$PR_TITLE"; then
+              minor=$((minor + 1)); patch=0
+            else
+              patch=$((patch + 1))
+            fi
+            tag="v${major}.${minor}.${patch}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Promote tested images and Helm chart
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: mcp-relay-promotion-${{ needs.prepare.outputs.attempt }}
+          run-id: ${{ needs.prepare.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: tested
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.0
+      - name: Promote by digest and publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          PR: ${{ github.event.pull_request.number }}
+          CI_RUN_ID: ${{ needs.prepare.outputs.run_id }}
+          CI_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: bash .github/scripts/promote-release.sh
