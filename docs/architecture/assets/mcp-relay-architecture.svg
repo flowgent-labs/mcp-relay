@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="548" viewBox="0 0 1140 548" role="img" aria-labelledby="title description">
+  <title id="title">MCP Relay architecture</title>
+  <desc id="description">MCPFather sends JSON-RPC to the VM proxy. Request and response files bridge the VM and host. The host routes calls to named MCP targets or runs allowlisted commands, publishing an output file that MCPFather can copy from the VM mount.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0l10 5-10 5z" fill="#526782"/>
+    </marker>
+    <style>
+      text { font-family: system-ui, sans-serif; fill: #142840; }
+      .title { font-size: 28px; font-weight: 700; }
+      .panel-title { font-size: 17px; font-weight: 700; }
+      .label { font-size: 15px; font-weight: 650; }
+      .detail { font-size: 13px; fill: #38516c; }
+      .panel { stroke: #bdcada; stroke-width: 1.2; }
+      .card { fill: #fff; stroke: #a8bcd3; stroke-width: 1.2; }
+      .arrow { fill: none; stroke: #526782; stroke-width: 1.8; marker-end: url(#arrow); }
+      .both { marker-start: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1140" height="548" rx="14" fill="#fff"/>
+  <text x="24" y="39" class="title">MCP Relay architecture</text>
+
+  <rect x="24" y="65" width="306" height="459" rx="12" class="panel" fill="#edf5ff"/>
+  <rect x="350" y="65" width="294" height="459" rx="12" class="panel" fill="#f2f6fb"/>
+  <rect x="664" y="65" width="452" height="459" rx="12" class="panel" fill="#edf8f5"/>
+  <text x="48" y="93" class="panel-title">VM or sandbox</text>
+  <text x="374" y="93" class="panel-title">Shared project directory</text>
+  <text x="688" y="93" class="panel-title">Host</text>
+  <text x="374" y="117" class="detail">/workspace/.cache in the VM</text>
+  <text x="688" y="117" class="detail">One worker per active project</text>
+
+  <rect x="48" y="120" width="258" height="42" rx="8" class="card"/>
+  <text x="65" y="146" class="label">Agent client</text>
+  <path d="M177 166v16" class="arrow both"/>
+  <rect x="48" y="185" width="258" height="58" rx="8" class="card"/>
+  <text x="65" y="208" class="label">MCPFather</text>
+  <text x="65" y="229" class="detail">Virtual tool · kind: command</text>
+  <path d="M177 247v19" class="arrow both"/>
+  <rect x="48" y="270" width="258" height="86" rx="8" class="card"/>
+  <text x="65" y="303" class="label">mcp-relay-proxy</text>
+  <text x="65" y="327" class="detail">JSON-RPC POST · Match replies by ID</text>
+
+  <rect x="374" y="272" width="246" height="39" rx="8" class="card"/>
+  <text x="391" y="295" class="label">app.log</text>
+  <text x="476" y="295" class="detail">Request · app.idx</text>
+  <rect x="374" y="317" width="246" height="39" rx="8" class="card"/>
+  <text x="391" y="340" class="label">app.out</text>
+  <text x="476" y="340" class="detail">Reply · app.out.idx</text>
+  <path d="M306 291h64" class="arrow"/>
+  <path d="M620 291h64" class="arrow"/>
+  <path d="M688 337h-64" class="arrow"/>
+  <path d="M374 337h-64" class="arrow"/>
+
+  <rect x="688" y="270" width="404" height="86" rx="8" class="card"/>
+  <text x="706" y="303" class="label">mcp-relay-server</text>
+  <text x="706" y="327" class="detail">Route requests and publish responses</text>
+  <path d="M783 356v19" class="arrow"/>
+  <path d="M997 356v19" class="arrow"/>
+  <rect x="688" y="379" width="190" height="56" rx="8" class="card"/>
+  <text x="704" y="402" class="label">Named MCP upstream</text>
+  <text x="704" y="422" class="detail">tools/call</text>
+  <rect x="902" y="379" width="190" height="56" rx="8" class="card"/>
+  <text x="918" y="402" class="label">Allowed host command</text>
+  <text x="918" y="422" class="detail">vtools/cmd/exec</text>
+  <path d="M997 435v15" class="arrow"/>
+
+  <rect x="902" y="454" width="190" height="48" rx="8" class="card"/>
+  <text x="918" y="475" class="label">Host inbox artifact</text>
+  <text x="918" y="493" class="detail">Merged stdout and stderr</text>
+  <path d="M902 479H624" class="arrow"/>
+  <rect x="374" y="454" width="246" height="48" rx="8" class="card"/>
+  <text x="391" y="475" class="label">artifacts/</text>
+  <text x="391" y="493" class="detail">VM-readable copy</text>
+  <path d="M374 479h-64" class="arrow"/>
+  <rect x="48" y="454" width="258" height="48" rx="8" class="card"/>
+  <text x="65" y="475" class="label">MCPFather working directory</text>
+  <text x="65" y="493" class="detail">Copies from artifact.vm_path</text>
+</svg>

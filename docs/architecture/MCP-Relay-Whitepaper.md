@@ -1,0 +1,76 @@
+# MCP Relay Architecture Whitepaper
+
+| Metadata | Value |
+| --- | --- |
+| Scope | VM transport, host execution, upstream routing, and artifact delivery |
+| Companion | [简体中文](MCP-Relay-Whitepaper_ZH.md) |
+
+## Abstract and Motivation
+
+MCP Relay lets a VM-based MCP server use approved host tools and named MCP upstreams across a project directory mount. A proxy handles HTTP and a host server handles execution. A single host server can discover multiple projects and process each project's queue independently.
+
+## Specification
+
+### 1. Topology and roles
+
+![MCP Relay architecture](assets/mcp-relay-architecture.svg)
+
+| Role | Responsibility |
+| --- | --- |
+| MCPFather | Receives tool calls from clients such as OpenCode and forwards virtual-tool requests to the proxy. It can copy a returned artifact into its working directory. |
+| `mcp-relay-proxy` | Receives JSON-RPC 2.0 over HTTP, appends requests to the queue, and returns responses matched by ID. |
+| `mcp-relay-server` | Discovers direct children of `queue.inbox_root_on_host`, runs one worker per active project, and publishes responses and artifacts. |
+
+Each host project is mounted at `/workspace` in its own VM. The proxy creates its project-local `.cache/`. The server discovers projects with an `app.log`. Both processes read the same `relay.yaml`. [Configuration example](../../config/relay.example.yaml)
+
+### 2. File transport
+
+| File under `.cache/` | Purpose |
+| --- | --- |
+| `app.log` | Append-only request records written by the proxy |
+| `app.out` | Append-only response records written by the server |
+| `app.idx` | Server request byte offset |
+| `app.out.idx` | Proxy response byte offset |
+
+The two directions advance independently. Workers handle each project in queue order and commit its request offset after writing the response. Readers wait for a newline before advancing. A crash before commit can replay a command with side effects. A proxy wait timeout returns HTTP 504 and JSON-RPC error `-32000`.
+
+### 3. MCPFather command request
+
+MCPFather declares the virtual tool as `kind: command`. It forwards a JSON-RPC 2.0 POST to the relay HTTP endpoint. This example uses the default `bash` allowlist.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "cmd-001", "method": "vtools/cmd/exec",
+  "params": {
+    "shell": "bash", "command": "echo", "args": ["relay ready"],
+    "output": {"mode": "file", "path": "report.txt"}
+  }
+}
+```
+
+The runner resolves an allowlisted command and passes arguments separately in the host project directory. It merges stdout and stderr into one file in the host inbox, named with the request ID and local timestamp. An identical copy under `/workspace/.cache/artifacts/` is available to MCPFather. Windows uses filename-safe offsets such as `+0800`. The extension comes from `output.path` and defaults to `.log`.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "cmd-001",
+  "result": {"exit_code": 0, "stderr": "", "artifact": {
+    "host_path": "/srv/projects/cmd-001_20261220T142300041+00:00.txt",
+    "vm_path": "/workspace/.cache/artifacts/cmd-001_20261220T142300041+00:00.txt",
+    "line_count": 1, "size_bytes": 12, "truncated": false, "next_cursor": null
+  }}
+}
+```
+
+The proxy returns this response by ID. MCPFather can consume `result.artifact.vm_path` from its VM. Inline mode also returns bounded stdout and stderr. Execution failures use `error.data` and include an artifact when partial output can be published.
+
+### 4. Upstream MCP calls
+
+`tools/call` selects a configured endpoint by an exact `params._meta.upstream` match. A missing or unknown name returns `-32602`. The server keeps a separate MCP session per project and endpoint. `strip_meta` defaults to `true` and removes the routing field before forwarding. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+## Security Considerations
+
+Restrict write access to the shared directory and keep the proxy on a trusted listener. The host account executes allowlisted programs with its own permissions. Set an explicit shared queue key for sensitive traffic. The Git origin fallback can be public, and queue encryption covers records, while artifact files follow filesystem access controls.
+
+## Reference Implementation and Verification
+
+The main entry points are [proxy](../../mcp-relay-proxy/main.go), [server](../../mcp-relay-server/main.go), and [queue](../../queue/queue.go). The [test commands](../../README.md#test) cover queue recovery, concurrent dispatch, upstream routing, and command artifact handling.
