@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1140" height="548" viewBox="0 0 1140 548" role="img" aria-labelledby="title description">
   <title id="title">MCP Relay architecture</title>
-  <desc id="description">MCPFather sends JSON-RPC to the VM proxy. Request and response files bridge the VM and host. The host routes calls to named MCP targets or runs allowlisted commands, publishing an output file that MCPFather can copy from the VM mount.</desc>
+  <desc id="description">The Generated MCP Server sends JSON-RPC to the VM proxy. Step 1 carries requests through app.log and step 2 returns responses through app.out. The host routes calls to named MCP targets or runs allowlisted commands. The generated server can copy the VM-readable command artifact to its working directory.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M0 0l10 5-10 5z" fill="#526782"/>
@@ -13,6 +13,8 @@
       .detail { font-size: 13px; fill: #38516c; }
       .panel { stroke: #bdcada; stroke-width: 1.2; }
       .card { fill: #fff; stroke: #a8bcd3; stroke-width: 1.2; }
+      .step-number { fill: #fff; font-size: 12px; font-weight: 700; text-anchor: middle; }
+      .step-circle { fill: #38516c; }
       .arrow { fill: none; stroke: #526782; stroke-width: 1.8; marker-end: url(#arrow); }
       .both { marker-start: url(#arrow); }
     </style>
@@ -33,7 +35,7 @@
   <text x="65" y="146" class="label">Agent client</text>
   <path d="M177 166v16" class="arrow both"/>
   <rect x="48" y="185" width="258" height="58" rx="8" class="card"/>
-  <text x="65" y="208" class="label">MCPFather</text>
+  <text x="65" y="208" class="label">Generated MCP Server</text>
   <text x="65" y="229" class="detail">Virtual tool · kind: command</text>
   <path d="M177 247v19" class="arrow both"/>
   <rect x="48" y="270" width="258" height="86" rx="8" class="card"/>
@@ -41,11 +43,15 @@
   <text x="65" y="327" class="detail">JSON-RPC POST · Match replies by ID</text>
 
   <rect x="374" y="272" width="246" height="39" rx="8" class="card"/>
-  <text x="391" y="295" class="label">app.log</text>
-  <text x="476" y="295" class="detail">Request · app.idx</text>
+  <circle cx="393" cy="291" r="10" class="step-circle"/>
+  <text x="393" y="295" class="step-number">1</text>
+  <text x="412" y="295" class="label">app.log</text>
+  <text x="493" y="295" class="detail">Req · app.idx</text>
   <rect x="374" y="317" width="246" height="39" rx="8" class="card"/>
-  <text x="391" y="340" class="label">app.out</text>
-  <text x="476" y="340" class="detail">Reply · app.out.idx</text>
+  <circle cx="393" cy="336" r="10" class="step-circle"/>
+  <text x="393" y="340" class="step-number">2</text>
+  <text x="412" y="340" class="label">app.out</text>
+  <text x="493" y="340" class="detail">Resp · app.out.idx</text>
   <path d="M306 291h64" class="arrow"/>
   <path d="M620 291h64" class="arrow"/>
   <path d="M688 337h-64" class="arrow"/>
@@ -73,6 +79,6 @@
   <text x="391" y="493" class="detail">VM-readable copy</text>
   <path d="M374 479h-64" class="arrow"/>
   <rect x="48" y="454" width="258" height="48" rx="8" class="card"/>
-  <text x="65" y="475" class="label">MCPFather working directory</text>
-  <text x="65" y="493" class="detail">Copies from artifact.vm_path</text>
+  <text x="65" y="475" class="label">Generated server working dir</text>
+  <text x="65" y="493" class="detail">Copies the VM-readable artifact</text>
 </svg>
