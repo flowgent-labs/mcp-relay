@@ -93,17 +93,22 @@ func newCommand(p params, target string, hostEnv []string) (*exec.Cmd, error) {
 	case p.Shell == "cmd" && cmdBuiltin(target):
 		return nil, fmt.Errorf("cmd built-ins require shell evaluation and are not supported: %w", os.ErrPermission)
 	}
-	if !filepath.IsAbs(target) {
-		binary, err := exec.LookPath(target)
+	binary := target
+	if !filepath.IsAbs(binary) {
+		var err error
+		binary, err = exec.LookPath(target)
 		if err != nil {
 			return nil, err
 		}
-		if !validExecutable(binary) {
-			return nil, fmt.Errorf("PATH entry for %q must resolve to an absolute executable: %w", target, os.ErrPermission)
-		}
-		target = binary
 	}
-	cmd := exec.Command(target, p.Args...)
+	if runtime.GOOS == "windows" && strings.EqualFold(target, "gcloud") &&
+		strings.EqualFold(filepath.Ext(binary), ".cmd") {
+		return windowsCloudSDKCommand(binary, p.Args)
+	}
+	if !validExecutable(binary) {
+		return nil, fmt.Errorf("command %q resolved to unsupported executable %q: %w", target, binary, os.ErrPermission)
+	}
+	cmd := exec.Command(binary, p.Args...)
 	cmd.Env = commandEnvironment()
 	for _, name := range hostEnv {
 		if value, ok := os.LookupEnv(name); ok {

@@ -58,6 +58,8 @@ export MCP_RELAY_COMMAND_ENV_KUBECONFIG="$HOME/.kube/config.gke.myproject_automa
 
 A requested `KUBECONFIG` must match the host pin or the server's `KUBECONFIG`. When the request omits it, `kubectl` uses its inherited host configuration.
 
+On Windows, put the Google Cloud SDK's `bin` directory on the server's PATH. Relay recognizes the SDK's `gcloud.cmd` launcher and uses the bundled Python. For an SDK installed without bundled Python, set `CLOUDSDK_PYTHON` in the server's startup environment to the absolute path of a compatible `python.exe`.
+
 `logging.level: INFO` logs command outcomes and output sizes. Set `DEBUG` to include captured stdout, stderr, and the injected environment.
 
 ### Inspect an encrypted queue

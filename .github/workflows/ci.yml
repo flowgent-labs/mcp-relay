@@ -42,9 +42,26 @@ jobs:
           helm lint deploy/helm/mcp-relay
           helm template mcp-relay deploy/helm/mcp-relay >/dev/null
 
+  windows-command:
+    name: Test Windows Cloud SDK launch
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test Windows PATH lookup and literal argv
+        shell: bash
+        run: go test ./pkg/server/internal/command -run '^TestWindowsCloudSDK' -v
+
   publish-dirty:
     name: Publish dirty artifacts
-    needs: build-and-test
+    needs: [build-and-test, windows-command]
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 35
