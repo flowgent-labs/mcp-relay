@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -236,17 +235,28 @@ func TestCommandAcceptsStaticFlagAndLiteralFilter(t *testing.T) {
 	}
 }
 
-func TestCloudLoggingReadRequiresOptIn(t *testing.T) {
-	args := []string{"logging", "read", "--project=my-proj", "--", "severity>=ERROR"}
-	if err := validateCommandSafety(args, (Config{}).DefaultCommandPolicy("gcloud")); !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("logging read should be denied by default: %v", err)
+func TestCloudLoggingReadUsesExecutableAllowlist(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses a POSIX script")
 	}
-	policy := (Config{AllowGCloudLoggingRead: true}).DefaultCommandPolicy("gcloud")
-	if err := validateCommandSafety(args, policy); err != nil {
+	target := filepath.Join(t.TempDir(), "gcloud")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateCommandSafety([]string{"logging", "delete", "test-log"}, policy); !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("logging delete should remain denied: %v", err)
+	runner, _ := testRunner(t, 0)
+	allowed, err := commandTargets(Config{AllowCommands: map[string][]string{"bash": {target}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.allowed = allowed
+	args := []string{"logging", "read", "--project=my-proj", "--format=json", "--", `timestamp >= "2026-12-20T00:00:00Z" AND severity>=WARNING`}
+	wire, err := json.Marshal(params{Shell: "bash", Command: "gcloud", Args: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, rpcErr := runner.Execute(t.Context(), relay.Request{ID: json.RawMessage(`"logging-read"`), Method: "vtools/cmd/exec", Params: wire})
+	if got, ok := result.(inlineResult); !ok || rpcErr != nil || got.ExitCode != 0 || got.Stdout != strings.Join(args, "\n")+"\n" {
+		t.Fatalf("expected fixture to receive unchanged argv, got %+v, error %v", result, rpcErr)
 	}
 }
 
@@ -264,7 +274,7 @@ func TestCommandIdentifierFlags(t *testing.T) {
 		{"gcloud", []string{"logging", "read", "--project", "123456789012", "--", "severity>=ERROR"}, true},
 		{"gcloud", []string{"logging", "read", "--project=some/project"}, false},
 	} {
-		if err := validateArgs(test.args, (Config{}).DefaultCommandPolicy(test.command)); (err == nil) != test.valid {
+		if err := validateArgs(test.args, relay.DefaultCommandPolicy(test.command)); (err == nil) != test.valid {
 			t.Errorf("unexpected validation for %s %q: %v", test.command, test.args, err)
 		}
 	}

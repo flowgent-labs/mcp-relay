@@ -60,24 +60,22 @@ type UpstreamEndpoint struct {
 }
 
 type CommandConfig struct {
-	AllowCommands          map[string][]string `json:"allow_commands"`
-	AllowedFlags           map[string][]string `json:"allowed_flags"`
-	AllowGCloudLoggingRead bool                `json:"allow_gcloud_logging_read"`
-	Timeout                Duration            `json:"timeout"`
-	FileMaxBytes           int64               `json:"file_max_bytes"`
+	AllowCommands map[string][]string `json:"allow_commands"`
+	AllowedFlags  map[string][]string `json:"allowed_flags"`
+	Timeout       Duration            `json:"timeout"`
+	FileMaxBytes  int64               `json:"file_max_bytes"`
 }
 
 // CommandPolicy holds the defensive defaults for an executable.
 type CommandPolicy struct {
 	Flags                   []string
 	FlagValues              map[string]string
-	ReadOnlyPrefixes        []string
 	DeniedArgs              []string
 	DenyShellAfterDelimiter bool
 	HostEnv                 []string
 }
 
-func (c CommandConfig) DefaultCommandPolicy(name string) CommandPolicy {
+func DefaultCommandPolicy(name string) CommandPolicy {
 	const label = `^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$`
 	switch name {
 	case "egctl":
@@ -91,17 +89,8 @@ func (c CommandConfig) DefaultCommandPolicy(name string) CommandPolicy {
 			DeniedArgs: []string{"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf"},
 		}
 	case "gcloud":
-		prefixes := []string{
-			"version", "info", "projects list", "projects describe",
-			"compute instances list", "compute instances describe",
-			"container clusters list", "container clusters describe",
-		}
-		if c.AllowGCloudLoggingRead {
-			prefixes = append(prefixes, "logging read")
-		}
 		return CommandPolicy{
-			ReadOnlyPrefixes: prefixes,
-			Flags:            []string{"--project", "--format", "--limit", "--quiet", "--freshness", "--order"},
+			Flags: []string{"--project", "--format", "--limit", "--quiet", "--freshness", "--order"},
 			FlagValues: map[string]string{
 				"--project": `^(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?(?:[a-z][-a-z0-9]{4,28}[a-z0-9]|[0-9]+)$`,
 			},

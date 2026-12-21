@@ -65,19 +65,6 @@ func validateArgs(args []string, policy relay.CommandPolicy) error {
 }
 
 func validateCommandSafety(args []string, policy relay.CommandPolicy) error {
-	if len(policy.ReadOnlyPrefixes) != 0 {
-		allowed := false
-		for _, prefix := range policy.ReadOnlyPrefixes {
-			words := strings.Fields(prefix)
-			if len(args) >= len(words) && slices.Equal(args[:len(words)], words) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return fmt.Errorf("operation is outside the read-only allowlist: %w", os.ErrPermission)
-		}
-	}
 	for index, arg := range args {
 		if slices.Contains(policy.DeniedArgs, arg) {
 			return fmt.Errorf("args[%d]: action is outside the read-only allowlist: %w", index, os.ErrPermission)

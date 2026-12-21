@@ -25,7 +25,7 @@ server:
     file_max_bytes: 134217728  # 128 MiB
     # Export MCP_RELAY_COMMAND_ENV_<NAME> when starting the server to expose <NAME> to command requests.
     # An explicit allowlist replaces the defaults. Use {} to disable commands.
-    # The MCP caller owns the kubectl subcommand allowlist.
+    # Scope operations with the execution account's permissions.
     allow_commands:
       bash: ["echo", "ls", "cat", "find", "grep", "gcloud", "kubectl"]
       powershell: ["echo", "ls", "cat", "grep", "kubectl"]
@@ -33,5 +33,3 @@ server:
     # Per-executable flag lists replace the default flag list.
     # allowed_flags:
     #   my-command: ["--project", "--format"]
-    # Opt in only when this Relay is intended to read Cloud Logging.
-    # allow_gcloud_logging_read: true

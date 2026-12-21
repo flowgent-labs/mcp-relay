@@ -105,7 +105,7 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		return nil, commandError("command is not allowlisted", "permission_denied", inlineResult{ExitCode: -1})
 	}
 	name := strings.ToLower(commandName(target))
-	policy := r.cfg.DefaultCommandPolicy(name)
+	policy := relay.DefaultCommandPolicy(name)
 	if flags, configured := r.cfg.AllowedFlags[p.Command]; configured {
 		policy.Flags = flags
 	}

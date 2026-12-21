@@ -48,7 +48,7 @@ Point MCPFather at `http://127.0.0.1:8080/` inside the VM. The whitepaper includ
 
 Use `server.command.allow_commands` to list allowed executables by shell. Arguments stay as literal argv strings and are checked for length and control characters. Flags use `server.command.allowed_flags.<executable>` or the default flag policy. Windows CMD built-ins that require shell evaluation are unsupported.
 
-For Cloud Logging virtual tools, set `server.command.allow_gcloud_logging_read: true` on the Relay execution host. This permits `gcloud logging read` alongside the default read-only operations. [Default configuration](config/relay.default.yaml)
+Allowing `gcloud` also permits `gcloud logging read` without a separate switch. Relay does not authorize individual `gcloud` or `kubectl` subcommands; scope operations with the host account's GCP IAM and Kubernetes RBAC. Remove the retired `server.command.allow_gcloud_logging_read` key from existing configs before upgrading. [Default configuration](config/relay.default.yaml)
 
 Export `MCP_RELAY_COMMAND_ENV_<NAME>` in the server's startup environment to allow injection through `params.env.NAME`. Relay expands `$NAME` and `${NAME}` in those environment values and checks each result against the configured export; argv itself is never expanded. `HOME` comes from the execution account. Command result logs include injected keys and values, so export only values that can be logged.
 
