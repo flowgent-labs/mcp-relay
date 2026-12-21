@@ -35,10 +35,10 @@ jobs:
           cache: false
       - name: Test and build both programs
         run: |
-          go test -race ./... ./mcp-relay-proxy/... ./mcp-relay-server/...
-          go vet ./... ./mcp-relay-proxy/... ./mcp-relay-server/...
-          go build ./mcp-relay-proxy/... ./mcp-relay-server/...
-          GOOS=windows GOARCH=amd64 go build ./mcp-relay-proxy/... ./mcp-relay-server/...
+          go test -race ./... ./pkg/proxy/... ./pkg/server/...
+          go vet ./... ./pkg/proxy/... ./pkg/server/...
+          go build ./pkg/proxy/... ./pkg/server/...
+          GOOS=windows GOARCH=amd64 go build ./pkg/proxy/... ./pkg/server/...
       - uses: azure/setup-helm@v4
         with:
           version: v3.17.0
@@ -47,9 +47,32 @@ jobs:
           helm lint deploy/helm/mcp-relay
           helm template mcp-relay deploy/helm/mcp-relay >/dev/null
 
+  windows-command:
+    name: Test Windows Git Bash launchers
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test from Git Bash
+        shell: bash
+        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+      - name: Test from PowerShell
+        shell: pwsh
+        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+      - name: Test from Command Prompt
+        shell: cmd
+        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+
   publish-dirty:
     name: Publish dirty artifacts
-    needs: build-and-test
+    needs: [build-and-test, windows-command]
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 35

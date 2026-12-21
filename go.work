@@ -2,6 +2,6 @@ go 1.25.0
 
 use (
 	.
-	./mcp-relay-proxy
-	./mcp-relay-server
+	./pkg/proxy
+	./pkg/server
 )

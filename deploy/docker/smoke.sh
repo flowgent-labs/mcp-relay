@@ -27,6 +27,11 @@ queue:
 proxy:
   listen: '0.0.0.0:8080'
   timeout: 10s
+server:
+  command:
+    permissions:
+      allow:
+        - "Bash(cat *)"
 YAML
 
 common=(--pull never --user "$(id -u):$(id -g)" -v "$work/relay.yaml:/relay.yaml:ro")

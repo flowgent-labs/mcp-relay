@@ -1,0 +1,195 @@
+package command
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+)
+
+var (
+	cmdletName     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*-[A-Za-z][A-Za-z0-9]*$`)
+	executableName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+)
+
+func validShell(shell string) bool {
+	return shell == "bash" || shell == "powershell" || shell == "cmd"
+}
+
+func normalizeShell(shell string) string {
+	switch shell {
+	case "windos", "windows":
+		return "cmd"
+	default:
+		return shell
+	}
+}
+
+func cmdBuiltin(target string) bool {
+	switch strings.ToLower(target) {
+	case "dir", "echo", "ver":
+		return true
+	default:
+		return false
+	}
+}
+
+func validExecutable(target string) bool {
+	return filepath.IsAbs(target) && (runtime.GOOS != "windows" || strings.EqualFold(filepath.Ext(target), ".exe"))
+}
+
+func commandName(target string) string {
+	name := filepath.Base(target)
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(name), ".exe") {
+		return name[:len(name)-4]
+	}
+	return name
+}
+
+func shellExecutable(target string) bool {
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(strings.ReplaceAll(target, `\`, "/"))), ".exe")
+	switch name {
+	case "sh", "bash", "dash", "ash", "zsh", "ksh", "fish", "csh", "tcsh", "cmd", "powershell", "pwsh":
+		return true
+	}
+	return false
+}
+
+func shellTarget(shell, target string) string {
+	switch shell {
+	case "powershell":
+		switch target {
+		case "echo":
+			return "Write-Output"
+		case "ls":
+			return "Get-ChildItem"
+		case "cat":
+			return "Get-Content"
+		case "grep":
+			return "Select-String"
+		}
+	case "cmd":
+		switch target {
+		case "ls":
+			return "dir"
+		case "version":
+			return "ver"
+		}
+	}
+	return target
+}
+
+func newCommand(p params, target string, hostEnv []string) (*exec.Cmd, error) {
+	switch {
+	case p.Shell == "cmd" && runtime.GOOS != "windows":
+		return nil, errors.New("cmd requires a Windows host")
+	case p.Shell == "powershell" && cmdletName.MatchString(target):
+		return powerShell(target, p.Args)
+	case p.Shell == "cmd" && cmdBuiltin(target):
+		return nil, fmt.Errorf("cmd built-ins require shell evaluation and are not supported: %w", os.ErrPermission)
+	}
+	binary := target
+	var lookupErr error
+	if !filepath.IsAbs(binary) {
+		binary, lookupErr = exec.LookPath(target)
+	}
+	if lookupErr != nil && !errors.Is(lookupErr, exec.ErrNotFound) {
+		return nil, lookupErr
+	}
+	var cmd *exec.Cmd
+	switch {
+	case lookupErr == nil && validExecutable(binary):
+		cmd = exec.Command(binary, p.Args...)
+	case runtime.GOOS == "windows" && p.Shell == "bash":
+		var err error
+		cmd, err = windowsBashCommand(target, binary, p.Args)
+		if errors.Is(err, exec.ErrNotFound) && lookupErr != nil {
+			return nil, lookupErr
+		}
+		if err != nil {
+			return nil, err
+		}
+	case lookupErr != nil:
+		return nil, lookupErr
+	default:
+		return nil, fmt.Errorf("command %q resolved to unsupported executable %q: %w", target, binary, os.ErrPermission)
+	}
+	if cmd.Env == nil {
+		cmd.Env = commandEnvironment()
+	}
+	for _, name := range hostEnv {
+		if value, ok := os.LookupEnv(name); ok {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+	}
+	return cmd, nil
+}
+
+// PowerShell reads the command name and argument array as JSON data. The
+// -Command source is fixed, so argument text never enters its parser.
+const powerShellScript = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$request = ConvertFrom-Json $env:MCP_RELAY_COMMAND
+Remove-Item Env:MCP_RELAY_COMMAND
+$command = Get-Command -Name $request.command -CommandType Cmdlet
+$arguments = @()
+if ($null -ne $request.args) { $arguments = @($request.args) }
+& $command @arguments
+`
+
+func powerShell(target string, args []string) (*exec.Cmd, error) {
+	binary, err := powerShellPath()
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	}{target, args})
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(binary, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", powerShellScript)
+	cmd.Env = append(commandEnvironment(), "MCP_RELAY_COMMAND="+string(payload))
+	return cmd, nil
+}
+
+func powerShellPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		system := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		if validExecutable(system) {
+			if info, err := os.Stat(system); err == nil && info.Mode().IsRegular() {
+				return system, nil
+			}
+		}
+	}
+	binary, err := exec.LookPath("pwsh")
+	if err != nil {
+		return "", err
+	}
+	if !validExecutable(binary) {
+		return "", fmt.Errorf("pwsh must resolve to an absolute executable: %w", os.ErrPermission)
+	}
+	return binary, nil
+}
+
+func commandEnvironment() []string {
+	// A non-nil empty environment also keeps secrets out of child processes.
+	env := []string{}
+	for _, key := range []string{
+		"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP",
+		"SystemRoot", "SystemDrive", "WINDIR", "USERPROFILE", "PATHEXT", "APPDATA", "LOCALAPPDATA",
+		"MSYSTEM", "MSYS2_ARG_CONV_EXCL",
+	} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
