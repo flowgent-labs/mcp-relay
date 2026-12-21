@@ -58,18 +58,18 @@ func TestWindowsBashFindsShellLaunchers(t *testing.T) {
 func TestWindowsBashFindsMSYSBinary(t *testing.T) {
 	host := t.TempDir()
 	system := filepath.Join(host, "System32")
-	git := filepath.Join(host, "Git")
+	git := filepath.Join(host, "Custom Git installation")
 	bash := filepath.Join(git, "usr", "bin", "bash.exe")
 	writeLauncherFixture(t, filepath.Join(system, "bash.exe"), "")
+	writeLauncherFixture(t, filepath.Join(git, "bin", "bash.exe"), "")
 	writeLauncherFixture(t, bash, "")
 	writeLauncherFixture(t, filepath.Join(filepath.Dir(bash), "msys-2.0.dll"), "")
+	writeLauncherFixture(t, filepath.Join(filepath.Dir(bash), "cygpath.exe"), "")
 	if got := findGitBash([]string{".", system, filepath.Join(git, "cmd")}); got != bash {
 		t.Errorf("found Bash %q, want %q", got, bash)
 	}
-	t.Setenv("PATH", system)
-	t.Setenv("ProgramW6432", host)
-	if got := findGitBash(gitBashDirectories()); got != bash {
-		t.Errorf("standard install discovery found Bash %q, want %q", got, bash)
+	if got := findGitBash([]string{system, filepath.Join(git, "bin")}); got != bash {
+		t.Errorf("discovery via the Git Bash wrapper found %q, want %q", got, bash)
 	}
 }
 
@@ -77,7 +77,10 @@ func TestWindowsBashLaunchesScriptsWithLiteralArguments(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("requires native Windows PATH lookup and Git Bash")
 	}
-	bash := findGitBash(gitBashDirectories())
+	bash := findGitBash(filepath.SplitList(os.Getenv("PATH")))
+	if bash == "" {
+		bash = findGitBash(registeredGitBashDirectories())
+	}
 	if bash == "" {
 		t.Fatal("Git for Windows must be installed for this integration test")
 	}
@@ -133,4 +136,17 @@ exec native-fixture.exe "$dir/launcher data.txt" "$@"
 	if _, err := newCommand(params{Shell: "bash", Command: "batch-only"}, "batch-only", nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("batch-only launcher was not rejected: %v", err)
 	}
+	t.Run("registered Git without Git on PATH", func(t *testing.T) {
+		if findGitBash(registeredGitBashDirectories()) == "" {
+			t.Skip("Git for Windows is a portable installation")
+		}
+		t.Setenv("PATH", bin)
+		cmd, err := newCommand(params{Shell: "bash", Command: "shell-tool", Args: args}, "shell-tool", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if output, err := cmd.CombinedOutput(); err != nil || string(output) != strings.Join(args, "\n")+"\n" {
+			t.Fatalf("registered Git launcher returned %q, error %v", output, err)
+		}
+	})
 }

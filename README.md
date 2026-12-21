@@ -58,7 +58,7 @@ export MCP_RELAY_COMMAND_ENV_KUBECONFIG="$HOME/.kube/config.gke.myproject_automa
 
 A requested `KUBECONFIG` must match the host pin or the server's `KUBECONFIG`. When the request omits it, `kubectl` uses its inherited host configuration.
 
-Start the Windows server from PowerShell, Command Prompt, or Git Bash. The request's `shell` selects the execution mode. For `shell: bash`, Relay runs native executables directly and discovers Git Bash from PATH or the standard Git for Windows install locations when a tool uses a Bash launcher. A command installed with both a batch file and a Bash launcher uses the Bash launcher. Batch-only commands require a native executable or a Bash-compatible launcher. On Linux and macOS, the server launches native executables and executable scripts directly.
+Start the Windows server from PowerShell, Command Prompt, or Git Bash. The request's `shell` selects the execution mode. For `shell: bash`, Relay runs native executables directly and discovers Git Bash from PATH or the Git for Windows installer registration when a tool uses a Bash launcher. A command installed with both a batch file and a Bash launcher uses the Bash launcher. Batch-only commands require a native executable or a Bash-compatible launcher. On Linux and macOS, the server launches native executables and executable scripts directly.
 
 `logging.level: INFO` logs command outcomes and output sizes. Set `DEBUG` to include captured stdout, stderr, and the injected environment.
 

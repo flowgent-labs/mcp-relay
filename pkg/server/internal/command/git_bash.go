@@ -15,9 +15,9 @@ import (
 // before setting its $0. A drive-letter path can be parsed as a path list
 // when the launcher passes a sibling file to a native Windows program.
 const gitBashLauncher = `
-script=$(/usr/bin/cygpath -au -- "$1") || exit
-shift
-exec /usr/bin/bash --noprofile --norc -- "$script" "$@"
+script=$("$1" -au -- "$2") || exit
+shift 2
+exec "$BASH" --noprofile --norc -- "$script" "$@"
 `
 
 func windowsBashCommand(target, resolved string, args []string) (*exec.Cmd, error) {
@@ -29,32 +29,24 @@ func windowsBashCommand(target, resolved string, args []string) (*exec.Cmd, erro
 		}
 		return nil, fmt.Errorf("command %q has no Bash launcher for %q: %w", target, resolved, os.ErrPermission)
 	}
-	bash := findGitBash(gitBashDirectories())
+	bash := findGitBash(path)
 	if bash == "" {
-		return nil, errors.New("Git Bash bash.exe was not found in PATH or the standard Git for Windows install locations")
+		bash = findGitBash(registeredGitBashDirectories())
 	}
+	if bash == "" {
+		return nil, errors.New("Git Bash and cygpath were not found in PATH or in a registered Git for Windows installation")
+	}
+	bin := filepath.Dir(bash)
+	cygpath := filepath.ToSlash(filepath.Join(bin, "cygpath.exe"))
 	// Only the fixed launcher is parsed as shell source.
-	cmd := exec.Command(bash, append([]string{"--noprofile", "--norc", "-c", gitBashLauncher, "mcp-relay", script}, args...)...)
-	cmd.Env = append(commandEnvironment(), "PATH="+filepath.Dir(bash)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd := exec.Command(bash, append([]string{"--noprofile", "--norc", "-c", gitBashLauncher, "mcp-relay", cygpath, script}, args...)...)
+	cmd.Env = append(commandEnvironment(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if os.Getenv("HOME") == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			cmd.Env = append(cmd.Env, "HOME="+home)
 		}
 	}
 	return cmd, nil
-}
-
-func gitBashDirectories() []string {
-	dirs := filepath.SplitList(os.Getenv("PATH"))
-	for _, name := range []string{"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"} {
-		if root := os.Getenv(name); filepath.IsAbs(root) {
-			dirs = append(dirs, filepath.Join(root, "Git", "usr", "bin"))
-		}
-	}
-	if root := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(root) {
-		dirs = append(dirs, filepath.Join(root, "Programs", "Git", "usr", "bin"))
-	}
-	return dirs
 }
 
 func findBashLauncher(target, resolved string, path []string) string {
@@ -139,7 +131,8 @@ func findGitBash(path []string) string {
 		for _, bin := range []string{dir, filepath.Join(filepath.Dir(dir), "usr", "bin")} {
 			bash := filepath.Join(bin, "bash.exe")
 			// Distinguish the MSYS Bash binary from the Windows WSL launcher.
-			if regularFile(bash) && regularFile(filepath.Join(bin, "msys-2.0.dll")) {
+			if regularFile(bash) && regularFile(filepath.Join(bin, "msys-2.0.dll")) &&
+				regularFile(filepath.Join(bin, "cygpath.exe")) {
 				return bash
 			}
 		}
