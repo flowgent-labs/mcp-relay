@@ -295,27 +295,33 @@ func TestCommandLogs(t *testing.T) {
 	r, _ := testRunner(t, 0)
 	var logs bytes.Buffer
 	r.logger = slog.New(slog.NewJSONHandler(&logs, nil))
-	request := commandParams(t, "helper", "exit", nil, "argument-not-in-log")
+	request := commandParams(t, "helper", "exit", nil, `severity>=ERROR AND textPayload="ready"`, "")
 	request.ID = json.RawMessage(`"logged-id"`)
 	if _, rpcErr := r.Execute(context.Background(), request); rpcErr != nil {
 		t.Fatal(rpcErr)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
 	var first, last map[string]any
+	var invocation loggedInvocation
 	if err := decoder.Decode(&first); err != nil {
 		t.Fatal(err)
 	}
+	if err := decoder.Decode(&invocation); err != nil {
+		t.Fatal(err)
+	}
+	checkLoggedInvocation(t, request, invocation)
 	if err := decoder.Decode(&last); err != nil {
 		t.Fatal(err)
 	}
 	if first["msg"] != "command received" || first["request_id"] != "logged-id" ||
+		invocation.Message != "command executing" || invocation.Level != "INFO" || invocation.RequestID != "logged-id" ||
 		last["request_id"] != "logged-id" || last["level"] != "WARN" || last["reason"] != "nonzero_exit" ||
 		last["exit_code"] != float64(7) || last["stderr_bytes"] != float64(len("failure")) {
 		t.Fatalf("unexpected command log: %s", logs.Bytes())
 	}
-	if _, present := last["stderr"]; present ||
-		bytes.Contains(logs.Bytes(), []byte("argument-not-in-log")) || bytes.Contains(logs.Bytes(), []byte("before exit")) {
-		t.Fatal("command log included arguments or output content")
+	if bytes.Contains(logs.Bytes(), []byte(`"stderr":`)) || bytes.Contains(logs.Bytes(), []byte(`"stdout":`)) ||
+		bytes.Contains(logs.Bytes(), []byte("before exit")) {
+		t.Fatal("INFO logs included process output")
 	}
 }
 
@@ -323,21 +329,51 @@ func TestDebugCommandLogsContainCapturedOutput(t *testing.T) {
 	runner, _ := testRunner(t, 0)
 	var log bytes.Buffer
 	runner.logger = slog.New(slog.NewJSONHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	request := commandParams(t, "helper", "inline", nil)
-	if _, rpcErr := runner.Execute(t.Context(), request); rpcErr != nil {
-		t.Fatal(rpcErr)
+	request := commandParams(t, "helper", "empty-json", map[string]any{"mode": "file"}, "a b", "")
+	result, rpcErr := runner.Execute(t.Context(), request)
+	if got, ok := result.(fileResult); !ok || rpcErr != nil || got.ExitCode != 0 {
+		t.Fatalf("expected successful file response, got %+v, %v", result, rpcErr)
 	}
 	decoder := json.NewDecoder(&log)
-	var received, output, finished map[string]any
-	for _, entry := range []*map[string]any{&received, &output, &finished} {
+	var output struct {
+		loggedInvocation
+		Stdout string `json:"stdout"`
+		Stderr string `json:"stderr"`
+	}
+	var received, finished map[string]any
+	var executing loggedInvocation
+	for _, entry := range []any{&received, &executing, &output, &finished} {
 		if err := decoder.Decode(entry); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if output["level"] != "DEBUG" || output["msg"] != "command output" ||
-		output["stdout"] != "text with 'quotes' and $variables" || output["stderr"] != "warning" ||
+	checkLoggedInvocation(t, request, output.loggedInvocation)
+	if output.Level != "DEBUG" || output.Message != "command output" ||
+		output.Stdout != "[]\n" || output.Stderr != "warning" ||
 		finished["level"] != "INFO" || finished["msg"] != "command finished" {
 		t.Fatalf("unexpected output and summary: %+v, %+v", output, finished)
+	}
+}
+
+type loggedInvocation struct {
+	Level      string   `json:"level"`
+	Message    string   `json:"msg"`
+	RequestID  string   `json:"request_id"`
+	Command    string   `json:"command"`
+	Executable string   `json:"executable"`
+	Args       []string `json:"args"`
+	Argv       []string `json:"argv"`
+}
+
+func checkLoggedInvocation(t *testing.T, request relay.Request, got loggedInvocation) {
+	t.Helper()
+	var p params
+	if err := json.Unmarshal(request.Params, &p); err != nil {
+		t.Fatal(err)
+	}
+	if got.Command != p.Command || got.Executable != p.Command || !slices.Equal(got.Args, p.Args) ||
+		!slices.Equal(got.Argv, append([]string{p.Command}, p.Args...)) {
+		t.Fatalf("incomplete invocation %+v, want executable %q and args %q", got, p.Command, p.Args)
 	}
 }
 
@@ -632,6 +668,9 @@ func TestCommandHelper(t *testing.T) {
 			fmt.Print(strings.Repeat("x", inlineLimit+100))
 		case "jsonl":
 			fmt.Print(artifactOutput)
+		case "empty-json":
+			fmt.Println("[]")
+			fmt.Fprint(os.Stderr, "warning")
 		case "args":
 			if err := json.NewEncoder(os.Stdout).Encode(args[1:]); err != nil {
 				os.Exit(2)

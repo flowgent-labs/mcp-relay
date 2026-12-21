@@ -11,7 +11,7 @@ proxy:
   poll_interval: 500ms  # Omit to inherit queue.poll_interval.
 
 logging:
-  level: INFO  # DEBUG includes captured command stdout and stderr.
+  level: INFO  # INFO logs the full argv. DEBUG also includes captured stdout and stderr.
 
 server:
   upstream:

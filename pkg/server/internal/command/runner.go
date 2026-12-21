@@ -156,6 +156,7 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(r.cfg.Timeout))
 	defer cancel()
+	entry.logInvocation(ctx, cmd, p.Args)
 	started, err := runProcess(ctx, cmd)
 	entry.processStarted = started
 	result := inlineResult{ExitCode: -1, Stdout: stdout.String(), Stderr: stderr.String()}

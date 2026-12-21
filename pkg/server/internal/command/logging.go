@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"os/exec"
 	"time"
 
 	"mcp-relay/pkg/relay"
@@ -11,6 +12,7 @@ import (
 
 type executionLog struct {
 	logger         *slog.Logger
+	invocation     *slog.Logger
 	started        time.Time
 	exitCode       int
 	stdout, stderr *limitedWriter
@@ -19,9 +21,17 @@ type executionLog struct {
 	processStarted bool
 }
 
+func (e *executionLog) logInvocation(ctx context.Context, cmd *exec.Cmd, args []string) {
+	if args == nil {
+		args = []string{}
+	}
+	e.invocation = e.logger.With("args", args, "executable", cmd.Path, "argv", cmd.Args, "working_dir", cmd.Dir)
+	e.invocation.InfoContext(ctx, "command executing")
+}
+
 func (e executionLog) finish(ctx context.Context, failure *relay.RPCError, stdout, stderr *bytes.Buffer) {
-	if e.processStarted && e.logger.Enabled(ctx, slog.LevelDebug) {
-		e.logger.DebugContext(ctx, "command output", "stdout", stdout.String(), "stderr", stderr.String(),
+	if e.processStarted && e.invocation.Enabled(ctx, slog.LevelDebug) {
+		e.invocation.DebugContext(ctx, "command output", "stdout", stdout.String(), "stderr", stderr.String(),
 			"env", e.env, "stdout_capture_truncated", e.stdout.truncated, "stderr_capture_truncated", e.stderr.truncated)
 	}
 	fields := []any{
