@@ -4,9 +4,14 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  workflow_call:
+    outputs:
+      artifact_attempt:
+        description: Run attempt that uploaded the promotion artifact
+        value: ${{ jobs.publish-dirty.outputs.artifact_attempt }}
 
 concurrency:
-  group: mcp-relay-pr-${{ github.event.pull_request.number }}
+  group: mcp-relay-pr-${{ github.event.pull_request.number }}-${{ github.event.action == 'closed' && 'release' || 'ci' }}
   cancel-in-progress: true
 
 permissions:
@@ -51,6 +56,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      artifact_attempt: ${{ steps.names.outputs.attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,6 +71,7 @@ jobs:
         run: |
           base_version=$(awk '/^version:/ {print $2; exit}' deploy/helm/mcp-relay/Chart.yaml)
           test -n "$base_version"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           echo "dirty_tag=dirty-pr${PR}-${HEAD_SHA:0:12}-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
           echo "chart_version=${base_version}-dirty.pr${PR}.g${HEAD_SHA:0:12}.r${GITHUB_RUN_ID}.a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
@@ -120,7 +128,7 @@ jobs:
         run: bash .github/scripts/publish-dirty.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: mcp-relay-promotion-${{ github.run_attempt }}
+          name: mcp-relay-promotion-${{ steps.names.outputs.attempt }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
