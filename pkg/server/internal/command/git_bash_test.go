@@ -105,7 +105,11 @@ func main() {
 	// A native Windows terminal may only put Git's cmd directory on PATH.
 	writeLauncherFixture(t, filepath.Join(bin, "launcher data.txt"), "loaded file\n")
 	writeLauncherFixture(t, filepath.Join(bin, "paired-tool"), `#!/bin/sh
-dir=$(dirname -- "$0") || exit 41
+case "$0" in
+    /*) launcher="$0" ;;
+    *) launcher="$PWD/$0" ;;
+esac
+dir=$(dirname -- "$launcher") || exit 41
 exec native-fixture.exe "$dir/launcher data.txt" "$@"
 `)
 	writeLauncherFixture(t, filepath.Join(bin, "paired-tool.cmd"), "@exit /b 40\r\n")
