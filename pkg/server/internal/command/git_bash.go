@@ -11,6 +11,15 @@ import (
 	"strings"
 )
 
+// Use the selected MSYS installation to normalize the launcher's filename
+// before setting its $0. A drive-letter path can be parsed as a path list
+// when the launcher passes a sibling file to a native Windows program.
+const gitBashLauncher = `
+script=$(/usr/bin/cygpath -au -- "$1") || exit
+shift
+exec /usr/bin/bash --noprofile --norc -- "$script" "$@"
+`
+
 func windowsBashCommand(target, resolved string, args []string) (*exec.Cmd, error) {
 	path := filepath.SplitList(os.Getenv("PATH"))
 	script := findBashLauncher(target, resolved, path)
@@ -24,8 +33,8 @@ func windowsBashCommand(target, resolved string, args []string) (*exec.Cmd, erro
 	if bash == "" {
 		return nil, errors.New("Git Bash bash.exe was not found in PATH or the standard Git for Windows install locations")
 	}
-	// Pass a script filename and argv to Bash without a command string.
-	cmd := exec.Command(bash, append([]string{"--noprofile", "--norc", "--", filepath.ToSlash(script)}, args...)...)
+	// Only the fixed launcher is parsed as shell source.
+	cmd := exec.Command(bash, append([]string{"--noprofile", "--norc", "-c", gitBashLauncher, "mcp-relay", script}, args...)...)
 	cmd.Env = append(commandEnvironment(), "PATH="+filepath.Dir(bash)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if os.Getenv("HOME") == "" {
 		if home, err := os.UserHomeDir(); err == nil {
