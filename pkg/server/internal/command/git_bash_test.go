@@ -3,6 +3,7 @@ package command
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -81,11 +82,32 @@ func TestWindowsBashLaunchesScriptsWithLiteralArguments(t *testing.T) {
 		t.Fatal("Git for Windows must be installed for this integration test")
 	}
 	bin := filepath.Join(t.TempDir(), "Tool bin")
+	nativeSource := filepath.Join(t.TempDir(), "native.go")
+	writeLauncherFixture(t, nativeSource, `package main
+import ("fmt"; "os")
+func main() {
+    content, err := os.ReadFile(os.Args[1])
+    if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(2) }
+    fmt.Print(string(content))
+    for _, arg := range os.Args[2:] { fmt.Println(arg) }
+}
+`)
+	nativeFixture := filepath.Join(bin, "native-fixture.exe")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("go", "build", "-o", nativeFixture, nativeSource).CombinedOutput(); err != nil {
+		t.Fatalf("build native fixture: %v\n%s", err, output)
+	}
 	gitCmd := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(bash))), "cmd")
 	t.Setenv("PATH", strings.Join([]string{bin, gitCmd}, string(os.PathListSeparator)))
+	t.Setenv("MSYS2_ARG_CONV_EXCL", "")
 	// A native Windows terminal may only put Git's cmd directory on PATH.
-	writeLauncherFixture(t, filepath.Join(bin, "paired-tool"),
-		"#!/bin/sh\ndirname -- \"$0\" >/dev/null || exit 41\nprintf '%s\\n' \"$@\"\n")
+	writeLauncherFixture(t, filepath.Join(bin, "launcher data.txt"), "loaded file\n")
+	writeLauncherFixture(t, filepath.Join(bin, "paired-tool"), `#!/bin/sh
+dir=$(dirname -- "$0") || exit 41
+exec native-fixture.exe "$dir/launcher data.txt" "$@"
+`)
 	writeLauncherFixture(t, filepath.Join(bin, "paired-tool.cmd"), "@exit /b 40\r\n")
 	writeLauncherFixture(t, filepath.Join(bin, "shell-tool.sh"), "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n")
 	writeLauncherFixture(t, filepath.Join(bin, "batch-only.cmd"), "@exit /b 40\r\n")
@@ -97,6 +119,9 @@ func TestWindowsBashLaunchesScriptsWithLiteralArguments(t *testing.T) {
 		}
 		output, err := cmd.CombinedOutput()
 		want := strings.Join(args, "\n") + "\n"
+		if name == "paired-tool" {
+			want = "loaded file\n" + want
+		}
 		if err != nil || string(output) != want {
 			t.Errorf("%s output = %q, error = %v, want %q", name, output, err, want)
 		}
