@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -20,6 +22,8 @@ import (
 )
 
 const artifactOutput = "{\"timestamp\":\"first\"}\n{\"ts\":2}\n"
+
+var fixtureProject = flag.String("project", "", "project passed to the command fixture")
 
 func TestInlineCommandResults(t *testing.T) {
 	r, shared := testRunner(t, 0)
@@ -73,6 +77,7 @@ func TestCommandKubeconfigEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.allowed["bash"]["kubectl"] = kubectl
+	r.cfg.AllowedFlags["kubectl"] = []string{"-test.run"}
 	fallback := filepath.Join(dir, "server.conf")
 	approved := dir + "/.kube/config.gke.myproject_automation"
 	const configured = "$HOME/.kube/config.gke.myproject_automation"
@@ -166,7 +171,7 @@ func TestCommandEnvironmentVariables(t *testing.T) {
 	}
 }
 
-func TestCommandArgumentVariables(t *testing.T) {
+func TestCommandArgsStayLiteral(t *testing.T) {
 	r, _ := testRunner(t, 0)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -175,22 +180,92 @@ func TestCommandArgumentVariables(t *testing.T) {
 	t.Setenv(commandEnvPrefix+"LITERAL", "$LABEL")
 	t.Setenv("UNCONFIGURED", "server-only")
 
-	req := commandParams(t, "helper", "args", nil, "$LABEL", "prefix-${LABEL}", "$HOME/data", "$$LABEL", "$LITERAL", "unchanged")
+	want := []string{"$LABEL", "prefix-${LABEL}", "$HOME/data", "$$LABEL", "$LITERAL", "$UNCONFIGURED"}
+	req := commandParams(t, "helper", "args", nil, want...)
 	result, rpcErr := r.Execute(t.Context(), req)
 	got, ok := result.(inlineResult)
 	if !ok || rpcErr != nil || got.ExitCode != 0 {
 		t.Fatalf("unexpected command result: %+v, error: %v", result, rpcErr)
 	}
 	var args []string
-	want := []string{"two words", "prefix-two words", home + "/data", "$LABEL", "$LABEL", "unchanged"}
 	if err := json.Unmarshal([]byte(got.Stdout), &args); err != nil || !slices.Equal(args, want) {
 		t.Fatalf("child args = %q, want %q, error: %v", args, want, err)
 	}
+}
 
-	req = commandParams(t, "helper", "args", nil, "$UNCONFIGURED")
-	result, rpcErr = r.Execute(t.Context(), req)
-	if result != nil || rpcErr == nil || rpcErr.Code != -32602 {
-		t.Fatalf("unknown argument variable should fail before execution: %+v, error: %v", result, rpcErr)
+func TestCommandRejectsInvalidArgvBeforeExecution(t *testing.T) {
+	runner, _ := testRunner(t, 0)
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-evil"}, "flag is not allowlisted"},
+		{[]string{"--project=-evil"}, "flag value must not start"},
+		{[]string{"first\nsecond"}, "control characters"},
+		{[]string{"zero\x00byte"}, "control characters"},
+		{[]string{"--", "-evil"}, "must not start with '-' after '--'"},
+		{[]string{strings.Repeat("界", 1366)}, "exceeds 4096 bytes"},
+		{slices.Repeat([]string{strings.Repeat("x", 4096)}, 5), "total argument length exceeds 16384 bytes"},
+	} {
+		request := commandParams(t, "helper", "args", nil)
+		var payload params
+		if err := json.Unmarshal(request.Params, &payload); err != nil {
+			t.Fatal(err)
+		}
+		payload.Args = test.args
+		request.Params, _ = json.Marshal(payload)
+		result, rpcErr := runner.Execute(t.Context(), request)
+		if result != nil || rpcErr == nil || rpcErr.Code != -32602 || !strings.Contains(fmt.Sprint(rpcErr.Data), test.want) {
+			t.Errorf("expected %q, got result %v, error %+v", test.want, result, rpcErr)
+		}
+	}
+}
+
+func TestCommandAcceptsStaticFlagAndLiteralFilter(t *testing.T) {
+	runner, _ := testRunner(t, 0)
+	request := commandParams(t, "helper", "project", nil, "severity>=ERROR")
+	var payload params
+	if err := json.Unmarshal(request.Params, &payload); err != nil {
+		t.Fatal(err)
+	}
+	payload.Args = append([]string{"--project=my-proj"}, payload.Args...)
+	request.Params, _ = json.Marshal(payload)
+	result, rpcErr := runner.Execute(t.Context(), request)
+	if got, ok := result.(inlineResult); !ok || rpcErr != nil || got.ExitCode != 0 || got.Stdout != "my-proj severity>=ERROR\n" {
+		t.Fatalf("unexpected command result: %+v, error: %v", result, rpcErr)
+	}
+}
+
+func TestCloudLoggingReadRequiresOptIn(t *testing.T) {
+	args := []string{"logging", "read", "--project=my-proj", "--", "severity>=ERROR"}
+	if err := checkReadOnlyArgs("gcloud", args, false); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("logging read should be denied by default: %v", err)
+	}
+	if err := checkReadOnlyArgs("gcloud", args, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReadOnlyArgs("gcloud", []string{"logging", "delete", "test-log"}, true); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("logging delete should remain denied: %v", err)
+	}
+}
+
+func TestCommandIdentifierFlags(t *testing.T) {
+	for _, test := range []struct {
+		command string
+		args    []string
+		valid   bool
+	}{
+		{"kubectl", []string{"--namespace=platdev", "logs", "pod/api", "--container="}, true},
+		{"kubectl", []string{"-n", "plat-dev", "get", "pods"}, true},
+		{"kubectl", []string{"--namespace=namespace/path", "get", "pods"}, false},
+		{"kubectl", []string{"-n", "--container=api", "get", "pods"}, false},
+		{"gcloud", []string{"logging", "read", "--project=my-proj", "--", "severity>=ERROR"}, true},
+		{"gcloud", []string{"logging", "read", "--project", "123456789012", "--", "severity>=ERROR"}, true},
+		{"gcloud", []string{"logging", "read", "--project=some/project"}, false},
+	} {
+		if err := validateArgs(test.command, test.args, builtinFlags[test.command]); (err == nil) != test.valid {
+			t.Errorf("unexpected validation for %s %q: %v", test.command, test.args, err)
+		}
 	}
 }
 
@@ -391,6 +466,9 @@ func testRunner(t *testing.T, timeout time.Duration) (*Runner, string) {
 	runner, err := NewRunner(relay.SharedRoot{Host: root, VM: "/vm/shared"}, inbox, project, Config{
 		Timeout:   relay.Duration(timeout),
 		Allowlist: map[string][]string{"bash": {exe, missing}},
+		AllowedFlags: map[string][]string{
+			commandName(exe): {"-test.run", "--project"}, commandName(missing): {"-test.run"},
+		},
 	}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -459,6 +537,8 @@ func TestCommandHelper(t *testing.T) {
 			if err := json.NewEncoder(os.Stdout).Encode(args[1:]); err != nil {
 				os.Exit(2)
 			}
+		case "project":
+			fmt.Println(*fixtureProject, args[1])
 		case "getenv":
 			fmt.Print(os.Getenv(args[1]))
 		case "kubeconfig":

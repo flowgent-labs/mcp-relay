@@ -2,10 +2,7 @@ package command
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -112,22 +109,4 @@ func resumePrimaryThread(pid uint32) error {
 		return fmt.Errorf("ResumeThread: %w", err)
 	}
 	return nil
-}
-
-func cmdCommand(target string, args []string) (*exec.Cmd, error) {
-	binary := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
-	line := []string{`"` + binary + `"`, "/d", "/v:off", "/c", target}
-	for _, arg := range args {
-		if strings.ContainsAny(arg, "\"%!&|<>^()\r\n\x00") {
-			return nil, fmt.Errorf("cmd builtin argument contains shell metacharacters: %w", os.ErrPermission)
-		}
-		if arg == "" || strings.ContainsAny(arg, " \t") {
-			arg = `"` + arg + `"`
-		}
-		line = append(line, arg)
-	}
-	cmd := exec.Command(binary)
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: strings.Join(line, " ")}
-	cmd.Env = commandEnvironment()
-	return cmd, nil
 }
