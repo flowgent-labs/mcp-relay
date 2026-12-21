@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   prepare:
-    name: Verify merged PR and tested artifacts
+    name: Verify merged PR and locate CI artifacts
     if: github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -43,15 +43,16 @@ jobs:
           git fetch --no-tags origin "refs/pull/${PR}/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'FETCH_HEAD^{tree}')" || {
-            echo "::error::The merge tree differs from the tested PR head."
+            echo "::error::The merge tree differs from the PR head."
             exit 1
           }
-          if ! run=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f event=pull_request -f head_sha="$HEAD_SHA" -f branch="$HEAD_REF" -f per_page=100 |
-            jq -ce --argjson pr "$PR" --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" \
-              --arg branch "$HEAD_REF" -f .github/scripts/select-release-ci.jq); then
-            echo "::error::No matching successful CI run for PR #$PR at $HEAD_SHA."
-            exit 1
+          runs=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f head_sha="$HEAD_SHA" -f branch="$HEAD_REF" -f per_page=100)
+          run=$(jq -c --argjson pr "$PR" --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" \
+            --arg branch "$HEAD_REF" -f .github/scripts/select-release-ci.jq <<<"$runs")
+          if [[ -z "$run" ]]; then
+            echo "::notice::No matching successful CI run for PR #$PR at $HEAD_SHA. The release will build and test it."
+            exit 0
           fi
           echo "run_id=$(jq -r '.id' <<<"$run")" >> "$GITHUB_OUTPUT"
           echo "attempt=$(jq -r '.run_attempt' <<<"$run")" >> "$GITHUB_OUTPUT"
@@ -78,9 +79,21 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
+  rebuild:
+    name: Build and test missing release artifacts
+    needs: prepare
+    if: needs.prepare.outputs.run_id == ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/ci.yml
+
   publish:
     name: Promote tested images and Helm chart
-    needs: prepare
+    needs: [prepare, rebuild]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.prepare.outputs.run_id != '' || needs.rebuild.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -94,8 +107,8 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: mcp-relay-promotion-${{ needs.prepare.outputs.attempt }}
-          run-id: ${{ needs.prepare.outputs.run_id }}
+          name: mcp-relay-promotion-${{ needs.prepare.outputs.attempt || needs.rebuild.outputs.artifact_attempt }}
+          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
           path: tested
       - uses: docker/setup-buildx-action@v3
@@ -113,8 +126,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
           PR: ${{ github.event.pull_request.number }}
-          CI_RUN_ID: ${{ needs.prepare.outputs.run_id }}
-          CI_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
+          CI_RUN_ID: ${{ needs.prepare.outputs.run_id || github.run_id }}
+          CI_ATTEMPT: ${{ needs.prepare.outputs.attempt || needs.rebuild.outputs.artifact_attempt }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: bash .github/scripts/promote-release.sh
