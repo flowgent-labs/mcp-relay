@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 )
 
@@ -45,14 +44,14 @@ func validExecutable(target string) bool {
 }
 
 func commandTargets(cfg Config) (map[string]map[string]string, error) {
-	allowed := make(map[string]map[string]string, len(cfg.Allowlist))
-	for shell, commands := range cfg.Allowlist {
+	allowed := make(map[string]map[string]string, len(cfg.AllowCommands))
+	for shell, commands := range cfg.AllowCommands {
 		shell = normalizeShell(shell)
 		if !validShell(shell) {
-			return nil, fmt.Errorf("unknown shell in server.command.allowlist: %q", shell)
+			return nil, fmt.Errorf("unknown shell in server.command.allow_commands: %q", shell)
 		}
 		if _, exists := allowed[shell]; exists {
-			return nil, fmt.Errorf("duplicate shell in server.command.allowlist: %q", shell)
+			return nil, fmt.Errorf("duplicate shell in server.command.allow_commands: %q", shell)
 		}
 		targets := make(map[string]string, len(commands))
 		for _, target := range commands {
@@ -114,10 +113,7 @@ func shellTarget(shell, target string) string {
 	return target
 }
 
-func newCommand(p params, target string, allowGCloudLoggingRead bool) (*exec.Cmd, error) {
-	if err := checkReadOnlyArgs(strings.ToLower(commandName(target)), p.Args, allowGCloudLoggingRead); err != nil {
-		return nil, err
-	}
+func newCommand(p params, target string, hostEnv []string) (*exec.Cmd, error) {
 	switch {
 	case p.Shell == "cmd" && runtime.GOOS != "windows":
 		return nil, errors.New("cmd requires a Windows host")
@@ -138,44 +134,12 @@ func newCommand(p params, target string, allowGCloudLoggingRead bool) (*exec.Cmd
 	}
 	cmd := exec.Command(target, p.Args...)
 	cmd.Env = commandEnvironment()
-	if strings.EqualFold(commandName(target), "kubectl") {
-		if value, ok := os.LookupEnv("KUBECONFIG"); ok {
-			cmd.Env = append(cmd.Env, "KUBECONFIG="+value)
+	for _, name := range hostEnv {
+		if value, ok := os.LookupEnv(name); ok {
+			cmd.Env = append(cmd.Env, name+"="+value)
 		}
 	}
 	return cmd, nil
-}
-
-func checkReadOnlyArgs(command string, args []string, allowGCloudLoggingRead bool) error {
-	switch command {
-	case "find":
-		for _, arg := range args {
-			switch arg {
-			case "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf":
-				return fmt.Errorf("find action is outside the read-only allowlist: %w", os.ErrPermission)
-			}
-		}
-	case "kubectl":
-		if boundary := slices.Index(args, "--"); boundary >= 0 && boundary+1 < len(args) && shellExecutable(args[boundary+1]) {
-			return fmt.Errorf("args[%d]: remote shell executables are not supported: %w", boundary+1, os.ErrPermission)
-		}
-	case "gcloud":
-		if allowGCloudLoggingRead && len(args) >= 2 && args[0] == "logging" && args[1] == "read" {
-			return nil
-		}
-		for _, prefix := range []string{
-			"version", "info", "projects list", "projects describe",
-			"compute instances list", "compute instances describe",
-			"container clusters list", "container clusters describe",
-		} {
-			words := strings.Split(prefix, " ")
-			if len(args) >= len(words) && slices.Equal(args[:len(words)], words) {
-				return nil
-			}
-		}
-		return fmt.Errorf("gcloud operation is outside the read-only allowlist: %w", os.ErrPermission)
-	}
-	return nil
 }
 
 // PowerShell reads the command name and argument array as JSON data. The

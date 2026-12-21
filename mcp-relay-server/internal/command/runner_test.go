@@ -238,13 +238,14 @@ func TestCommandAcceptsStaticFlagAndLiteralFilter(t *testing.T) {
 
 func TestCloudLoggingReadRequiresOptIn(t *testing.T) {
 	args := []string{"logging", "read", "--project=my-proj", "--", "severity>=ERROR"}
-	if err := checkReadOnlyArgs("gcloud", args, false); !errors.Is(err, os.ErrPermission) {
+	if err := validateCommandSafety(args, (Config{}).DefaultCommandPolicy("gcloud")); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("logging read should be denied by default: %v", err)
 	}
-	if err := checkReadOnlyArgs("gcloud", args, true); err != nil {
+	policy := (Config{AllowGCloudLoggingRead: true}).DefaultCommandPolicy("gcloud")
+	if err := validateCommandSafety(args, policy); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkReadOnlyArgs("gcloud", []string{"logging", "delete", "test-log"}, true); !errors.Is(err, os.ErrPermission) {
+	if err := validateCommandSafety([]string{"logging", "delete", "test-log"}, policy); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("logging delete should remain denied: %v", err)
 	}
 }
@@ -263,7 +264,7 @@ func TestCommandIdentifierFlags(t *testing.T) {
 		{"gcloud", []string{"logging", "read", "--project", "123456789012", "--", "severity>=ERROR"}, true},
 		{"gcloud", []string{"logging", "read", "--project=some/project"}, false},
 	} {
-		if err := validateArgs(test.command, test.args, builtinFlags[test.command]); (err == nil) != test.valid {
+		if err := validateArgs(test.args, (Config{}).DefaultCommandPolicy(test.command)); (err == nil) != test.valid {
 			t.Errorf("unexpected validation for %s %q: %v", test.command, test.args, err)
 		}
 	}
@@ -298,7 +299,7 @@ func TestCommandLogs(t *testing.T) {
 }
 
 func TestWinDOSUsesCommandPromptAllowlist(t *testing.T) {
-	allowed, err := commandTargets(Config{Allowlist: map[string][]string{"windos": {"ls", "version"}}})
+	allowed, err := commandTargets(Config{AllowCommands: map[string][]string{"windos": {"ls", "version"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,8 +465,8 @@ func testRunner(t *testing.T, timeout time.Duration) (*Runner, string) {
 		missing += ".exe"
 	}
 	runner, err := NewRunner(relay.SharedRoot{Host: root, VM: "/vm/shared"}, inbox, project, Config{
-		Timeout:   relay.Duration(timeout),
-		Allowlist: map[string][]string{"bash": {exe, missing}},
+		Timeout:       relay.Duration(timeout),
+		AllowCommands: map[string][]string{"bash": {exe, missing}},
 		AllowedFlags: map[string][]string{
 			commandName(exe): {"-test.run", "--project"}, commandName(missing): {"-test.run"},
 		},

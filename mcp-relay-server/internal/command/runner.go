@@ -105,18 +105,21 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		return nil, commandError("command is not allowlisted", "permission_denied", inlineResult{ExitCode: -1})
 	}
 	name := strings.ToLower(commandName(target))
-	flags, configured := r.cfg.AllowedFlags[p.Command]
-	if !configured {
-		flags = builtinFlags[name]
+	policy := r.cfg.DefaultCommandPolicy(name)
+	if flags, configured := r.cfg.AllowedFlags[p.Command]; configured {
+		policy.Flags = flags
 	}
-	if err := validateArgs(name, p.Args, flags); err != nil {
+	if err := validateArgs(p.Args, policy); err != nil {
 		return nil, invalidParams(err.Error())
+	}
+	if err := validateCommandSafety(p.Args, policy); err != nil {
+		return nil, commandError(err.Error(), "permission_denied", inlineResult{ExitCode: -1})
 	}
 	env, err := requestEnvironment(p.Env)
 	if err != nil {
 		return nil, commandError(err.Error(), "permission_denied", inlineResult{ExitCode: -1})
 	}
-	cmd, err := newCommand(p, target, r.cfg.AllowGCloudLoggingRead)
+	cmd, err := newCommand(p, target, policy.HostEnv)
 	if err != nil {
 		return nil, commandError(err.Error(), reasonForStart(err), inlineResult{ExitCode: -1})
 	}

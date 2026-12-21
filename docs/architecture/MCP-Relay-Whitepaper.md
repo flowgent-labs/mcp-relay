@@ -21,7 +21,7 @@ MCP Relay lets a VM-based MCP server use approved host tools and named MCP upstr
 | `mcp-relay-proxy` | Receives JSON-RPC 2.0 over HTTP, appends requests to the queue, and returns responses matched by ID. |
 | `mcp-relay-server` | Discovers direct children of `queue.inbox_root_on_host`, runs one worker per active project, and publishes responses and artifacts. |
 
-Each host project is mounted at `/workspace` in its own VM. The proxy creates its project-local `.cache/`. The server discovers projects with an `app.log`. Both processes read the same `relay.yaml`. [Configuration example](../../config/relay.example.yaml)
+Each host project is mounted at `/workspace` in its own VM. The proxy creates its project-local `.cache/`. The server discovers projects with an `app.log`. Both processes read the same `relay.yaml`. [Default configuration](../../config/relay.default.yaml)
 
 ### 2. File transport
 

@@ -21,7 +21,7 @@ MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名�
 | `mcp-relay-proxy` | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
 | `mcp-relay-server` | 扫描 `queue.inbox_root_on_host` 的直接子项目，为每个活跃项目维护一个 worker，并发布响应和产物。 |
 
-每个宿主机项目挂载到自己 VM 的 `/workspace`。Proxy 在项目下创建 `.cache/`，server 通过 `app.log` 发现项目。两端读取同一份 `relay.yaml`。 [配置示例](../../config/relay.example.yaml)
+每个宿主机项目挂载到自己 VM 的 `/workspace`。Proxy 在项目下创建 `.cache/`，server 通过 `app.log` 发现项目。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.default.yaml)
 
 ### 2. 文件传输
 
