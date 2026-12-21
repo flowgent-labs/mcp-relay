@@ -94,21 +94,31 @@ func newCommand(p params, target string, hostEnv []string) (*exec.Cmd, error) {
 		return nil, fmt.Errorf("cmd built-ins require shell evaluation and are not supported: %w", os.ErrPermission)
 	}
 	binary := target
+	var lookupErr error
 	if !filepath.IsAbs(binary) {
+		binary, lookupErr = exec.LookPath(target)
+	}
+	if lookupErr != nil && !errors.Is(lookupErr, exec.ErrNotFound) {
+		return nil, lookupErr
+	}
+	var cmd *exec.Cmd
+	switch {
+	case lookupErr == nil && validExecutable(binary):
+		cmd = exec.Command(binary, p.Args...)
+	case runtime.GOOS == "windows" && p.Shell == "bash":
 		var err error
-		binary, err = exec.LookPath(target)
+		cmd, err = windowsBashCommand(target, binary, p.Args)
+		if errors.Is(err, exec.ErrNotFound) && lookupErr != nil {
+			return nil, lookupErr
+		}
 		if err != nil {
 			return nil, err
 		}
-	}
-	if runtime.GOOS == "windows" && strings.EqualFold(target, "gcloud") &&
-		strings.EqualFold(filepath.Ext(binary), ".cmd") {
-		return windowsCloudSDKCommand(binary, p.Args)
-	}
-	if !validExecutable(binary) {
+	case lookupErr != nil:
+		return nil, lookupErr
+	default:
 		return nil, fmt.Errorf("command %q resolved to unsupported executable %q: %w", target, binary, os.ErrPermission)
 	}
-	cmd := exec.Command(binary, p.Args...)
 	cmd.Env = commandEnvironment()
 	for _, name := range hostEnv {
 		if value, ok := os.LookupEnv(name); ok {
@@ -172,7 +182,8 @@ func commandEnvironment() []string {
 	env := []string{}
 	for _, key := range []string{
 		"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP",
-		"SystemRoot", "SystemDrive", "WINDIR", "USERPROFILE", "PATHEXT", "LOCALAPPDATA",
+		"SystemRoot", "SystemDrive", "WINDIR", "USERPROFILE", "PATHEXT", "APPDATA", "LOCALAPPDATA",
+		"MSYSTEM", "MSYS2_ARG_CONV_EXCL",
 	} {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)

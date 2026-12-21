@@ -43,7 +43,7 @@ jobs:
           helm template mcp-relay deploy/helm/mcp-relay >/dev/null
 
   windows-command:
-    name: Test Windows Cloud SDK launch
+    name: Test Windows Git Bash launchers
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -57,7 +57,7 @@ jobs:
           cache: false
       - name: Test Windows PATH lookup and literal argv
         shell: bash
-        run: go test ./pkg/server/internal/command -run '^TestWindowsCloudSDK' -v
+        run: go test ./pkg/server/internal/command -run '^TestWindowsBash' -v
 
   publish-dirty:
     name: Publish dirty artifacts

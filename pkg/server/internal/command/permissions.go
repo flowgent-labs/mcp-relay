@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"mcp-relay/pkg/permission"
@@ -12,7 +13,10 @@ import (
 var permissionTools = map[string]string{"bash": "Bash", "powershell": "PowerShell", "cmd": "WinDOS"}
 
 func (r *Runner) authorizeCommand(p params) (string, error) {
-	if !executableName.MatchString(p.Command) && !validExecutable(p.Command) || shellExecutable(p.Command) {
+	absoluteBashScript := runtime.GOOS == "windows" && p.Shell == "bash" && filepath.IsAbs(p.Command) &&
+		bashScriptExtension(p.Command)
+	if !executableName.MatchString(p.Command) && !validExecutable(p.Command) && !absoluteBashScript ||
+		shellExecutable(p.Command) {
 		return "", fmt.Errorf("command is not an approved executable: %w", os.ErrPermission)
 	}
 	target := shellTarget(p.Shell, p.Command)
