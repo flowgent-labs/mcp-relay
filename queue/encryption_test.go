@@ -193,33 +193,64 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 	if version, err := exec.Command("openssl", "version").Output(); err != nil || !bytes.HasPrefix(version, []byte("OpenSSL 3.")) {
 		t.Skip("OpenSSL 3 CLI is required")
 	}
-	if _, err := exec.LookPath("bash"); err != nil {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
 		t.Skip("Bash is required")
 	}
+	tools := t.TempDir()
+	for _, name := range []string{"openssl", "fold"} {
+		binary, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("%s is required", name)
+		}
+		if err := os.Symlink(binary, filepath.Join(tools, name)); err != nil {
+			t.Skipf("could not isolate standalone script tools: %v", err)
+		}
+	}
+	dump := func(args ...string) *exec.Cmd {
+		cmd := exec.Command(bash, append([]string{"debug/openssl-dump.sh"}, args...)...)
+		cmd.Env = append(os.Environ(), "PATH="+tools)
+		return cmd
+	}
+
 	const key = " relay fixture key "
 	t.Setenv(KeyEnv, key)
 	logs, err := Open(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := []byte(`{"jsonrpc":"2.0","id":"inspect","method":"tools/call"}`)
+	want := append(message, '\n')
 	for _, log := range []Log{logs.Requests, logs.Responses} {
-		message := []byte(`{"jsonrpc":"2.0","id":"inspect","method":"tools/call"}`)
 		if err := log.AppendLine(message); err != nil {
 			t.Fatal(err)
 		}
-		output, err := exec.Command("bash", "debug/openssl-dump.sh", log.dataPath).CombinedOutput()
-		if err != nil || !bytes.Equal(output, append(message, '\n')) {
-			t.Fatalf("read %s with OpenSSL: %q, %v", filepath.Base(log.dataPath), output, err)
+		if output, err := dump(log.dataPath, key).CombinedOutput(); err != nil || !bytes.Equal(output, want) {
+			t.Fatalf("dump %s: %q, %v", filepath.Base(log.dataPath), output, err)
 		}
 		if _, err := os.Stat(log.offsetFile); !os.IsNotExist(err) {
 			t.Fatalf("debugger affected checkpoint: %v", err)
 		}
 	}
-	cmd := exec.Command("bash", "debug/openssl-dump.sh", logs.Requests.dataPath)
-	cmd.Env = append(os.Environ(), KeyEnv+"=wrong")
+	cmd := dump(logs.Requests.dataPath, "wrong")
 	var diagnostic bytes.Buffer
 	cmd.Stderr = &diagnostic
 	if output, err := cmd.Output(); err == nil || len(output) != 0 || !bytes.Contains(diagnostic.Bytes(), []byte("authentication failed")) {
-		t.Fatalf("OpenSSL debugger accepted invalid key: %q, %q, %v", output, diagnostic.Bytes(), err)
+		t.Fatalf("dump accepted invalid explicit key: %q, %q, %v", output, diagnostic.String(), err)
+	}
+	if output, err := dump(logs.Requests.dataPath).CombinedOutput(); err != nil || !bytes.Equal(output, want) {
+		t.Fatalf("dump with environment key: %q, %v", output, err)
+	}
+
+	data, err := os.ReadFile(logs.Requests.dataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "copied.log")
+	if err := os.WriteFile(copyPath, append(data, "partial record"...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := dump(copyPath, key, Requests).CombinedOutput(); err != nil || !bytes.Equal(output, want) {
+		t.Fatalf("dump renamed queue: %q, %v", output, err)
 	}
 }

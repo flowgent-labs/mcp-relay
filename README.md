@@ -59,14 +59,13 @@ When the request omits `params.env.KUBECONFIG`, `kubectl` uses `KUBECONFIG` from
 
 New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade both Relay binaries together. The updated Relay can read existing AES-GCM records alongside new records in the same queue.
 
-Run the helper with Bash and the standard OpenSSL 3 CLI on Linux. It accepts the effective `MCP_RELAY_QUEUE_KEY` or prompts for the queue key with echo disabled. It verifies each new record before decrypting it and reads the file without updating its offsets. It reports and skips legacy AES-GCM records.
+Run this standalone script with Bash and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
 
 ```sh
-bash queue/debug/openssl-dump.sh /path/to/project/.cache/app.log \
-  | jq -c '{id, method, upstream: .params._meta.upstream}'
+bash queue/debug/openssl-dump.sh /path/to/project/.cache/app.log "$QUEUE_KEY"
 ```
 
-Use `app.out` for responses. For a renamed queue file, pass `app.log` or `app.out` as the second argument to identify its original queue type.
+Use `app.out` for responses. You can omit the key argument when `MCP_RELAY_QUEUE_KEY` is set. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
 
 ### Test
 
