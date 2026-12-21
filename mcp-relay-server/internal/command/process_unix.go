@@ -25,7 +25,3 @@ func startProcess(cmd *exec.Cmd) (processGroup, error) {
 		close: func() {},
 	}, nil
 }
-
-func cmdCommand(string, []string) (*exec.Cmd, error) {
-	return nil, errors.New("cmd requires a Windows host")
-}

@@ -46,7 +46,11 @@ Point MCPFather at `http://127.0.0.1:8080/` inside the VM. The whitepaper includ
 
 ### Command environment
 
-Export `MCP_RELAY_COMMAND_ENV_<NAME>` in the server's startup environment to make `$NAME` and `${NAME}` available in command arguments and allow injection through `params.env.NAME`. The server expands the requested value and checks it against the exported value. Each expanded argument stays one argv entry, `$$` is a literal dollar sign, and `HOME` comes from the execution account. Command result logs include injected keys and values, so export only values that can be logged.
+Command arguments are literal argv strings. Relay checks them again before execution: no control characters, up to 4,096 bytes per arg and 16,384 bytes total, and no leading `-` on values. Flags must be in the executable's built-in flag list or a replacement list under `server.command.allowed_flags.<executable>`. This does not override existing command or operation restrictions. Windows CMD built-ins that require shell evaluation are not supported; allowlist standalone executables instead.
+
+For the Cloud Logging virtual tools, explicitly set `server.command.allow_gcloud_logging_read: true` on the Relay execution host. It permits only `gcloud logging read` in addition to the existing read-only operations. Scope the host's GCP credentials and keep the Relay listener restricted to trusted clients.
+
+Export `MCP_RELAY_COMMAND_ENV_<NAME>` in the server's startup environment to allow injection through `params.env.NAME`. Relay expands `$NAME` and `${NAME}` in those environment values and checks each result against the configured export; argv itself is never expanded. `HOME` comes from the execution account. Command result logs include injected keys and values, so export only values that can be logged.
 
 ```sh
 export MCP_RELAY_COMMAND_ENV_KUBECONFIG="$HOME/.kube/config.gke.myproject_automation"
@@ -54,6 +58,18 @@ export MCP_RELAY_COMMAND_ENV_KUBE_LOG_LEVEL=1
 ```
 
 When the request omits `params.env.KUBECONFIG`, `kubectl` uses `KUBECONFIG` from the server's startup environment. [Configuration example](config/relay.example.yaml)
+
+### Inspect an encrypted queue
+
+New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade both Relay binaries together. The updated Relay can read existing AES-GCM records alongside new records in the same queue.
+
+Run this standalone script from the project root with Git Bash on Windows or Bash on Linux and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
+
+```sh
+bash queue/debug/openssl-dump.sh .cache/app.log
+```
+
+The script resolves the key from its second argument, `MCP_RELAY_QUEUE_KEY`, or the current project's local Git origin URL, in that order. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
 
 ### Test
 

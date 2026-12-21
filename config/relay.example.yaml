@@ -30,3 +30,8 @@ server:
       bash: ["echo", "ls", "cat", "find", "grep", "gcloud", "kubectl"]
       powershell: ["echo", "ls", "cat", "grep", "kubectl"]
       windos: ["echo", "ls", "version", "kubectl"]  # Windows Command Prompt.
+    # Per-executable flag lists replace built-in lists for that executable.
+    # allowed_flags:
+    #   my-command: ["--project", "--format"]
+    # Opt in only when this Relay is intended to read Cloud Logging.
+    # allow_gcloud_logging_read: true

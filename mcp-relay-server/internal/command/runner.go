@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"mcp-relay/relay"
@@ -103,18 +104,19 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 	if target == "" {
 		return nil, commandError("command is not allowlisted", "permission_denied", inlineResult{ExitCode: -1})
 	}
-	for i, arg := range p.Args {
-		expanded, err := expandCommandValue(arg)
-		if err != nil {
-			return nil, invalidParams(fmt.Sprintf("args[%d]: %v", i, err))
-		}
-		p.Args[i] = expanded
+	name := strings.ToLower(commandName(target))
+	flags, configured := r.cfg.AllowedFlags[p.Command]
+	if !configured {
+		flags = builtinFlags[name]
+	}
+	if err := validateArgs(name, p.Args, flags); err != nil {
+		return nil, invalidParams(err.Error())
 	}
 	env, err := requestEnvironment(p.Env)
 	if err != nil {
 		return nil, commandError(err.Error(), "permission_denied", inlineResult{ExitCode: -1})
 	}
-	cmd, err := newCommand(p, target)
+	cmd, err := newCommand(p, target, r.cfg.AllowGCloudLoggingRead)
 	if err != nil {
 		return nil, commandError(err.Error(), reasonForStart(err), inlineResult{ExitCode: -1})
 	}
