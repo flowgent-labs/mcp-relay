@@ -57,7 +57,9 @@ When the request omits `params.env.KUBECONFIG`, `kubectl` uses `KUBECONFIG` from
 
 ### Inspect an encrypted queue
 
-Run the OpenSSL helper on the host with a C compiler, `pkg-config`, and the OpenSSL development library installed. It accepts the effective `MCP_RELAY_QUEUE_KEY` or prompts for the queue key with echo disabled. It reads authenticated records without updating the queue or its offsets.
+New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade both Relay binaries together. The updated Relay can read existing AES-GCM records alongside new records in the same queue.
+
+Run the helper with Bash and the standard OpenSSL 3 CLI on Linux. It accepts the effective `MCP_RELAY_QUEUE_KEY` or prompts for the queue key with echo disabled. It verifies each new record before decrypting it and reads the file without updating its offsets. It reports and skips legacy AES-GCM records.
 
 ```sh
 bash queue/debug/openssl-dump.sh /path/to/project/.cache/app.log \

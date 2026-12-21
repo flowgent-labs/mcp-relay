@@ -15,9 +15,12 @@ import (
 )
 
 const (
-	KeyEnv          = "MCP_RELAY_QUEUE_KEY"
-	encryptedPrefix = `"mcp-relay-aes-gcm-v1:`
+	KeyEnv                = "MCP_RELAY_QUEUE_KEY"
+	encryptedPrefix       = `"mcp-relay-aes-cbc-hs512-v2:`
+	legacyEncryptedPrefix = `"mcp-relay-aes-gcm-v1:`
 )
+
+var errAuthentication = errors.New("queue authentication failed")
 
 type Logs struct {
 	Requests  Log
@@ -48,17 +51,14 @@ func open(root, key string) (Logs, error) {
 		Responses: Log{dataPath: filepath.Join(root, Responses), offsetFile: filepath.Join(root, RespOffset)},
 	}
 	if key != "" {
-		digest := sha256.Sum256([]byte(key))
-		block, err := aes.NewCipher(digest[:])
+		codec, err := newLineCodec(key)
 		if err != nil {
 			return Logs{}, err
 		}
-		aead, err := cipher.NewGCMWithRandomNonce(block)
-		if err != nil {
-			return Logs{}, err
-		}
-		logs.Requests.codec = lineCodec{aead: aead, direction: []byte(Requests)}
-		logs.Responses.codec = lineCodec{aead: aead, direction: []byte(Responses)}
+		logs.Requests.codec = codec
+		logs.Requests.codec.direction = []byte(Requests)
+		logs.Responses.codec = codec
+		logs.Responses.codec.direction = []byte(Responses)
 	}
 	for _, log := range []Log{logs.Requests, logs.Responses} {
 		if err := log.checkFirstRecord(); err != nil {
@@ -91,42 +91,55 @@ func (l Log) checkFirstRecord() error {
 }
 
 type lineCodec struct {
-	aead      cipher.AEAD
+	cbc       cipher.Block
+	macKey    []byte
+	legacy    cipher.AEAD
 	direction []byte
 }
 
-var ciphertextEncoding = base64.RawStdEncoding.Strict()
-
-func (c lineCodec) encode(msg []byte) []byte {
-	if c.aead == nil {
-		return msg
+func newLineCodec(key string) (lineCodec, error) {
+	block, macKey, err := newCBCKeys(key)
+	if err != nil {
+		return lineCodec{}, err
 	}
-	payload := c.aead.Seal(nil, nil, msg, c.direction)
-	line := ciphertextEncoding.AppendEncode([]byte(encryptedPrefix), payload)
-	return append(line, '"')
+	digest := sha256.Sum256([]byte(key))
+	legacyBlock, err := aes.NewCipher(digest[:])
+	if err != nil {
+		return lineCodec{}, err
+	}
+	legacy, err := cipher.NewGCMWithRandomNonce(legacyBlock)
+	if err != nil {
+		return lineCodec{}, err
+	}
+	return lineCodec{cbc: block, macKey: macKey, legacy: legacy}, nil
 }
 
 func (c lineCodec) decode(line []byte) ([]byte, error) {
 	record := bytes.TrimSpace(line)
-	if !bytes.HasPrefix(record, []byte(encryptedPrefix)) {
-		if c.aead == nil {
-			return line, nil
+	legacy := bytes.HasPrefix(record, []byte(legacyEncryptedPrefix))
+	current := bytes.HasPrefix(record, []byte(encryptedPrefix))
+	if c.cbc == nil {
+		if legacy || current {
+			return nil, errors.New("encrypted queue record requires a queue key")
 		}
+		return line, nil
+	}
+	if !legacy && !current {
 		return nil, errors.New("expected an encrypted queue record")
 	}
-	if c.aead == nil {
-		return nil, errors.New("encrypted queue record requires a queue key")
-	}
-	if len(record) <= len(encryptedPrefix) || record[len(record)-1] != '"' {
+	if record[len(record)-1] != '"' {
 		return nil, errors.New("invalid encrypted queue record")
 	}
-	payload, err := ciphertextEncoding.AppendDecode(nil, record[len(encryptedPrefix):len(record)-1])
+	if current {
+		return c.decodeCBC(record[len(encryptedPrefix) : len(record)-1])
+	}
+	payload, err := base64.RawStdEncoding.Strict().AppendDecode(nil, record[len(legacyEncryptedPrefix):len(record)-1])
 	if err != nil {
 		return nil, errors.New("invalid encrypted queue record")
 	}
-	msg, err := c.aead.Open(payload[:0], nil, payload, c.direction)
+	msg, err := c.legacy.Open(payload[:0], nil, payload, c.direction)
 	if err != nil {
-		return nil, errors.New("queue authentication failed")
+		return nil, errAuthentication
 	}
 	return msg, nil
 }

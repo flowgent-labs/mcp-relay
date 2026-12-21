@@ -2,8 +2,10 @@ package queue
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -152,5 +154,72 @@ func TestEncryptionRequiresFreshQueuesAfterPlaintextUse(t *testing.T) {
 	}
 	if _, err := Open(root, "format-test-key"); err == nil {
 		t.Fatal("opened a plaintext queue in encrypted mode")
+	}
+}
+
+func TestEncryptedQueueReadsLegacyAndCurrentRecords(t *testing.T) {
+	t.Setenv(KeyEnv, "")
+	root := t.TempDir()
+	logs, err := Open(root, "mixed-queue-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := logs.Requests
+	oldMessage := []byte(`{"id":"legacy"}`)
+	oldPayload := log.codec.legacy.Seal(nil, nil, oldMessage, log.codec.direction)
+	oldRecord := base64.RawStdEncoding.AppendEncode([]byte(legacyEncryptedPrefix), oldPayload)
+	if err := os.WriteFile(log.dataPath, append(oldRecord, '"', '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logs, err = Open(root, "mixed-queue-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newMessage := []byte(`{"id":"current"}`)
+	if err := logs.Requests.AppendLine(newMessage); err != nil {
+		t.Fatal(err)
+	}
+	tailer, err := logs.Requests.NewTailer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := tailer.Poll()
+	if err != nil || len(messages) != 2 || !bytes.Equal(messages[0], oldMessage) || !bytes.Equal(messages[1], newMessage) {
+		t.Fatalf("read mixed-version queue: %q, %v", messages, err)
+	}
+}
+
+func TestEncryptedQueueOpenSSLDump(t *testing.T) {
+	if version, err := exec.Command("openssl", "version").Output(); err != nil || !bytes.HasPrefix(version, []byte("OpenSSL 3.")) {
+		t.Skip("OpenSSL 3 CLI is required")
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("Bash is required")
+	}
+	const key = " relay fixture key "
+	t.Setenv(KeyEnv, key)
+	logs, err := Open(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, log := range []Log{logs.Requests, logs.Responses} {
+		message := []byte(`{"jsonrpc":"2.0","id":"inspect","method":"tools/call"}`)
+		if err := log.AppendLine(message); err != nil {
+			t.Fatal(err)
+		}
+		output, err := exec.Command("bash", "debug/openssl-dump.sh", log.dataPath).CombinedOutput()
+		if err != nil || !bytes.Equal(output, append(message, '\n')) {
+			t.Fatalf("read %s with OpenSSL: %q, %v", filepath.Base(log.dataPath), output, err)
+		}
+		if _, err := os.Stat(log.offsetFile); !os.IsNotExist(err) {
+			t.Fatalf("debugger affected checkpoint: %v", err)
+		}
+	}
+	cmd := exec.Command("bash", "debug/openssl-dump.sh", logs.Requests.dataPath)
+	cmd.Env = append(os.Environ(), KeyEnv+"=wrong")
+	var diagnostic bytes.Buffer
+	cmd.Stderr = &diagnostic
+	if output, err := cmd.Output(); err == nil || len(output) != 0 || !bytes.Contains(diagnostic.Bytes(), []byte("authentication failed")) {
+		t.Fatalf("OpenSSL debugger accepted invalid key: %q, %q, %v", output, diagnostic.Bytes(), err)
 	}
 }
