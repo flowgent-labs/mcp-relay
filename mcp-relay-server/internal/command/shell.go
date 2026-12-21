@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -59,6 +60,9 @@ func commandTargets(cfg Config) (map[string]map[string]string, error) {
 				return nil, fmt.Errorf("invalid allowlist entry %q for shell %q", target, shell)
 			}
 			name := commandName(target)
+			if shellExecutable(name) {
+				return nil, fmt.Errorf("shell interpreter %q is not a command target", name)
+			}
 			if _, exists := targets[name]; exists {
 				return nil, fmt.Errorf("duplicate allowlist entry %q for shell %q", name, shell)
 			}
@@ -75,6 +79,15 @@ func commandName(target string) string {
 		return name[:len(name)-4]
 	}
 	return name
+}
+
+func shellExecutable(target string) bool {
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(strings.ReplaceAll(target, `\`, "/"))), ".exe")
+	switch name {
+	case "sh", "bash", "dash", "ash", "zsh", "ksh", "fish", "csh", "tcsh", "cmd", "powershell", "pwsh":
+		return true
+	}
+	return false
 }
 
 func shellTarget(shell, target string) string {
@@ -101,8 +114,8 @@ func shellTarget(shell, target string) string {
 	return target
 }
 
-func newCommand(p params, target string) (*exec.Cmd, error) {
-	if err := checkReadOnlyArgs(strings.ToLower(commandName(target)), p.Args); err != nil {
+func newCommand(p params, target string, allowGCloudLoggingRead bool) (*exec.Cmd, error) {
+	if err := checkReadOnlyArgs(strings.ToLower(commandName(target)), p.Args, allowGCloudLoggingRead); err != nil {
 		return nil, err
 	}
 	switch {
@@ -111,7 +124,7 @@ func newCommand(p params, target string) (*exec.Cmd, error) {
 	case p.Shell == "powershell" && cmdletName.MatchString(target):
 		return powerShell(target, p.Args)
 	case p.Shell == "cmd" && cmdBuiltin(target):
-		return cmdCommand(target, p.Args)
+		return nil, fmt.Errorf("cmd built-ins require shell evaluation and are not supported: %w", os.ErrPermission)
 	}
 	if !filepath.IsAbs(target) {
 		binary, err := exec.LookPath(target)
@@ -133,7 +146,7 @@ func newCommand(p params, target string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-func checkReadOnlyArgs(command string, args []string) error {
+func checkReadOnlyArgs(command string, args []string, allowGCloudLoggingRead bool) error {
 	switch command {
 	case "find":
 		for _, arg := range args {
@@ -142,14 +155,21 @@ func checkReadOnlyArgs(command string, args []string) error {
 				return fmt.Errorf("find action is outside the read-only allowlist: %w", os.ErrPermission)
 			}
 		}
+	case "kubectl":
+		if boundary := slices.Index(args, "--"); boundary >= 0 && boundary+1 < len(args) && shellExecutable(args[boundary+1]) {
+			return fmt.Errorf("args[%d]: remote shell executables are not supported: %w", boundary+1, os.ErrPermission)
+		}
 	case "gcloud":
+		if allowGCloudLoggingRead && len(args) >= 2 && args[0] == "logging" && args[1] == "read" {
+			return nil
+		}
 		for _, prefix := range []string{
 			"version", "info", "projects list", "projects describe",
 			"compute instances list", "compute instances describe",
 			"container clusters list", "container clusters describe",
 		} {
 			words := strings.Split(prefix, " ")
-			if len(args) >= len(words) && strings.Join(args[:len(words)], " ") == prefix {
+			if len(args) >= len(words) && slices.Equal(args[:len(words)], words) {
 				return nil
 			}
 		}

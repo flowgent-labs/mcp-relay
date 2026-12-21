@@ -18,6 +18,10 @@ export -n key password parameters mac_key inner_pad outer_pad
 key=${2:-${MCP_RELAY_QUEUE_KEY:-}}
 unset MCP_RELAY_QUEUE_KEY
 if [[ -z "$key" ]]; then
+  key=$(git config --local --get remote.origin.url 2>/dev/null) || key=
+  key=${key%$'\r'}
+fi
+if [[ -z "$key" ]]; then
   printf 'Queue key: ' >&2
   IFS= read -rs key </dev/tty
   printf '\n' >&2
@@ -30,10 +34,15 @@ fi
 # Keep passphrases and derived authentication keys out of OpenSSL's argv.
 password=$(printf '%s' "$key" | openssl base64 -A)
 unset key
-options=(-aes-256-cbc -pbkdf2 -iter 210000 -md sha512 -pass fd:3)
-parameters=$(openssl enc "${options[@]}" -S 6d637071326d6163 -P 3<<<"$password")
+options=(-aes-256-cbc -pbkdf2 -iter 210000 -md sha512 -pass env:MCP_RELAY_DUMP_PASSPHRASE)
+openssl_enc() {
+  # Windows OpenSSL supports env: and leaves stdin available for ciphertext.
+  MCP_RELAY_DUMP_PASSPHRASE="$password" openssl enc "${options[@]}" "$@"
+}
+parameters=$(openssl_enc -S 6d637071326d6163 -P)
 mac_key=${parameters#*key=}
 mac_key=${mac_key%%$'\n'*}
+mac_key=${mac_key%$'\r'}
 unset parameters
 if [[ ! "$mac_key" =~ ^[0-9A-Fa-f]{64}$ ]]; then
   printf 'Could not read the authentication key from OpenSSL.\n' >&2
@@ -51,7 +60,7 @@ done
 unset mac_key
 
 decode_base64() {
-  printf '%s' "$1" | fold -w 64 | openssl base64 -d
+  printf '%s\n' "$1" | fold -w 64 | openssl base64 -d
 }
 
 record_tag() {
@@ -73,6 +82,7 @@ pattern='^([0-9a-f]{32}):([A-Za-z0-9+/]+={0,2}):([0-9a-f]{64})"$'
 line=0 legacy=0
 while IFS= read -r record; do
   line=$((line + 1))
+  record=${record%$'\r'}
   if [[ "$record" == "$legacy_prefix"* ]]; then
     legacy=$((legacy + 1))
     continue
@@ -87,7 +97,7 @@ while IFS= read -r record; do
     printf '%s:%d: queue authentication failed (check key and queue type)\n' "$file" "$line" >&2
     exit 1
   fi
-  decode_base64 "$data" | openssl enc -d "${options[@]}" -S 6d63707132656e63 -iv "$iv" 3<<<"$password"
+  decode_base64 "$data" | openssl_enc -d -S 6d63707132656e63 -iv "$iv"
   printf '\n'
 done <"$file"
 

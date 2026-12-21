@@ -197,6 +197,10 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 	if err != nil {
 		t.Skip("Bash is required")
 	}
+	script, err := filepath.Abs("debug/openssl-dump.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	tools := t.TempDir()
 	for _, name := range []string{"openssl", "fold"} {
 		binary, err := exec.LookPath(name)
@@ -208,18 +212,18 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 		}
 	}
 	dump := func(args ...string) *exec.Cmd {
-		cmd := exec.Command(bash, append([]string{"debug/openssl-dump.sh"}, args...)...)
+		cmd := exec.Command(bash, append([]string{script}, args...)...)
 		cmd.Env = append(os.Environ(), "PATH="+tools)
 		return cmd
 	}
 
-	const key = " relay fixture key "
+	const key = " git@example.invalid:group/project.git "
 	t.Setenv(KeyEnv, key)
 	logs, err := Open(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	message := []byte(`{"jsonrpc":"2.0","id":"inspect","method":"tools/call"}`)
+	message := []byte(`{"id":"inspect"}`)
 	want := append(message, '\n')
 	for _, log := range []Log{logs.Requests, logs.Responses} {
 		if err := log.AppendLine(message); err != nil {
@@ -246,6 +250,7 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	data = bytes.ReplaceAll(data, []byte("\n"), []byte("\r\n"))
 	copyPath := filepath.Join(t.TempDir(), "copied.log")
 	if err := os.WriteFile(copyPath, append(data, "partial record"...), 0600); err != nil {
 		t.Fatal(err)
@@ -253,4 +258,36 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 	if output, err := dump(copyPath, key, Requests).CombinedOutput(); err != nil || !bytes.Equal(output, want) {
 		t.Fatalf("dump renamed queue: %q, %v", output, err)
 	}
+
+	t.Run("Git origin fallback", func(t *testing.T) {
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Skip("Git is required for the origin fallback")
+		}
+		if err := os.Symlink(git, filepath.Join(tools, "git")); err != nil {
+			t.Skipf("could not isolate Git: %v", err)
+		}
+		project := t.TempDir()
+		const origin = "git@example.invalid:group/project.git"
+		for _, args := range [][]string{{"init", "-q"}, {"config", "--local", "remote.origin.url", origin}} {
+			cmd := exec.Command(git, args...)
+			cmd.Dir = project
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("prepare Git origin: %q, %v", out, err)
+			}
+		}
+		t.Setenv(KeyEnv, "")
+		logs, err := Open(project, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := logs.Requests.AppendLine(message); err != nil {
+			t.Fatal(err)
+		}
+		cmd := dump(logs.Requests.dataPath)
+		cmd.Dir = project
+		if output, err := cmd.CombinedOutput(); err != nil || !bytes.Equal(output, want) {
+			t.Fatalf("dump with Git origin key: %q, %v", output, err)
+		}
+	})
 }

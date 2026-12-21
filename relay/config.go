@@ -60,9 +60,11 @@ type UpstreamEndpoint struct {
 }
 
 type CommandConfig struct {
-	Allowlist    map[string][]string `json:"allowlist"`
-	Timeout      Duration            `json:"timeout"`
-	FileMaxBytes int64               `json:"file_max_bytes"`
+	Allowlist              map[string][]string `json:"allowlist"`
+	AllowedFlags           map[string][]string `json:"allowed_flags"`
+	AllowGCloudLoggingRead bool                `json:"allow_gcloud_logging_read"`
+	Timeout                Duration            `json:"timeout"`
+	FileMaxBytes           int64               `json:"file_max_bytes"`
 }
 
 type SharedRoot struct {
