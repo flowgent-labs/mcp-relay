@@ -55,6 +55,17 @@ export MCP_RELAY_COMMAND_ENV_KUBE_LOG_LEVEL=1
 
 When the request omits `params.env.KUBECONFIG`, `kubectl` uses `KUBECONFIG` from the server's startup environment. [Configuration example](config/relay.example.yaml)
 
+### Inspect an encrypted queue
+
+Run the OpenSSL helper on the host with a C compiler, `pkg-config`, and the OpenSSL development library installed. It accepts the effective `MCP_RELAY_QUEUE_KEY` or prompts for the queue key with echo disabled. It reads authenticated records without updating the queue or its offsets.
+
+```sh
+bash queue/debug/openssl-dump.sh /path/to/project/.cache/app.log \
+  | jq -c '{id, method, upstream: .params._meta.upstream}'
+```
+
+Use `app.out` for responses. For a renamed queue file, pass `app.log` or `app.out` as the second argument to identify its original queue type.
+
 ### Test
 
 ```sh
