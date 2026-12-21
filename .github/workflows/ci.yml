@@ -22,6 +22,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Test release CI selection
+        run: bash .github/scripts/test-select-release-ci.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
