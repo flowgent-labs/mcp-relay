@@ -55,9 +55,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Test Windows PATH lookup and literal argv
+      - name: Test from Git Bash
         shell: bash
-        run: go test ./pkg/server/internal/command -run '^TestWindowsBash' -v
+        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+      - name: Test from PowerShell
+        shell: pwsh
+        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+      - name: Test from Command Prompt
+        shell: cmd
+        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
 
   publish-dirty:
     name: Publish dirty artifacts

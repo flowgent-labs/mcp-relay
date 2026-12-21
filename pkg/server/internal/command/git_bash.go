@@ -20,12 +20,32 @@ func windowsBashCommand(target, resolved string, args []string) (*exec.Cmd, erro
 		}
 		return nil, fmt.Errorf("command %q has no Bash launcher for %q: %w", target, resolved, os.ErrPermission)
 	}
-	bash := findGitBash(path)
+	bash := findGitBash(gitBashDirectories())
 	if bash == "" {
-		return nil, errors.New("Git Bash bash.exe was not found in the server's PATH")
+		return nil, errors.New("Git Bash bash.exe was not found in PATH or the standard Git for Windows install locations")
 	}
 	// Pass a script filename and argv to Bash without a command string.
-	return exec.Command(bash, append([]string{"--noprofile", "--norc", "--", filepath.ToSlash(script)}, args...)...), nil
+	cmd := exec.Command(bash, append([]string{"--noprofile", "--norc", "--", filepath.ToSlash(script)}, args...)...)
+	cmd.Env = append(commandEnvironment(), "PATH="+filepath.Dir(bash)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if os.Getenv("HOME") == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			cmd.Env = append(cmd.Env, "HOME="+home)
+		}
+	}
+	return cmd, nil
+}
+
+func gitBashDirectories() []string {
+	dirs := filepath.SplitList(os.Getenv("PATH"))
+	for _, name := range []string{"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"} {
+		if root := os.Getenv(name); filepath.IsAbs(root) {
+			dirs = append(dirs, filepath.Join(root, "Git", "usr", "bin"))
+		}
+	}
+	if root := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(root) {
+		dirs = append(dirs, filepath.Join(root, "Programs", "Git", "usr", "bin"))
+	}
+	return dirs
 }
 
 func findBashLauncher(target, resolved string, path []string) string {

@@ -119,7 +119,9 @@ func newCommand(p params, target string, hostEnv []string) (*exec.Cmd, error) {
 	default:
 		return nil, fmt.Errorf("command %q resolved to unsupported executable %q: %w", target, binary, os.ErrPermission)
 	}
-	cmd.Env = commandEnvironment()
+	if cmd.Env == nil {
+		cmd.Env = commandEnvironment()
+	}
 	for _, name := range hostEnv {
 		if value, ok := os.LookupEnv(name); ok {
 			cmd.Env = append(cmd.Env, name+"="+value)

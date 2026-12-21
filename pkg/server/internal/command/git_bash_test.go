@@ -65,19 +65,27 @@ func TestWindowsBashFindsMSYSBinary(t *testing.T) {
 	if got := findGitBash([]string{".", system, filepath.Join(git, "cmd")}); got != bash {
 		t.Errorf("found Bash %q, want %q", got, bash)
 	}
+	t.Setenv("PATH", system)
+	t.Setenv("ProgramW6432", host)
+	if got := findGitBash(gitBashDirectories()); got != bash {
+		t.Errorf("standard install discovery found Bash %q, want %q", got, bash)
+	}
 }
 
 func TestWindowsBashLaunchesScriptsWithLiteralArguments(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("requires native Windows PATH lookup and Git Bash")
 	}
-	path := os.Getenv("PATH")
-	if findGitBash(filepath.SplitList(path)) == "" {
-		t.Fatal("Git Bash must be on PATH for this Windows integration test")
+	bash := findGitBash(gitBashDirectories())
+	if bash == "" {
+		t.Fatal("Git for Windows must be installed for this integration test")
 	}
 	bin := filepath.Join(t.TempDir(), "Tool bin")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
-	writeLauncherFixture(t, filepath.Join(bin, "paired-tool"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+	gitCmd := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(bash))), "cmd")
+	t.Setenv("PATH", strings.Join([]string{bin, gitCmd}, string(os.PathListSeparator)))
+	// A native Windows terminal may only put Git's cmd directory on PATH.
+	writeLauncherFixture(t, filepath.Join(bin, "paired-tool"),
+		"#!/bin/sh\ndirname -- \"$0\" >/dev/null || exit 41\nprintf '%s\\n' \"$@\"\n")
 	writeLauncherFixture(t, filepath.Join(bin, "paired-tool.cmd"), "@exit /b 40\r\n")
 	writeLauncherFixture(t, filepath.Join(bin, "shell-tool.sh"), "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n")
 	writeLauncherFixture(t, filepath.Join(bin, "batch-only.cmd"), "@exit /b 40\r\n")
