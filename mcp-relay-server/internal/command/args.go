@@ -2,10 +2,13 @@ package command
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"mcp-relay/relay"
 )
 
 const (
@@ -13,22 +16,9 @@ const (
 	argsMaxBytes = 16 * 1024
 )
 
-var (
-	flagName      = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-	kubeLabel     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
-	gcloudProject = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?(?:[a-z][-a-z0-9]{4,28}[a-z0-9]|[0-9]+)$`)
-)
+var flagName = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
-var builtinFlags = map[string][]string{
-	"egctl":   {"--namespace", "-n"},
-	"find":    {"-name", "-iname", "-path", "-type", "-maxdepth", "-mindepth", "-print", "-print0"},
-	"gcloud":  {"--project", "--format", "--limit", "--quiet", "--freshness", "--order"},
-	"grep":    {"-e", "-F", "-E", "-i", "-n", "-v", "-w", "-c", "-m"},
-	"kubectl": {"--namespace", "-n", "--request-timeout", "-o", "--output", "--field-selector", "-l", "--selector", "--filename", "-f", "--dry-run", "--ignore-not-found", "--wait", "--sort-by", "--since", "--since-time", "--tail", "--limit-bytes", "--timestamps", "--previous", "-p", "--container", "-c", "--pod-running-timeout", "--image", "--attach", "--profile", "--quiet"},
-	"ls":      {"-a", "-l", "-la", "-al", "-h", "-lh"},
-}
-
-func validateArgs(command string, args []string, allowed []string) error {
+func validateArgs(args []string, policy relay.CommandPolicy) error {
 	total := 0
 	afterDelimiter := false
 	for index, arg := range args {
@@ -53,20 +43,20 @@ func validateArgs(command string, args []string, allowed []string) error {
 			continue
 		}
 		flag, value, attached := strings.Cut(arg, "=")
-		if !flagName.MatchString(flag) || !slices.Contains(allowed, flag) {
+		if !flagName.MatchString(flag) || !slices.Contains(policy.Flags, flag) {
 			return fmt.Errorf("args[%d]: flag is not allowlisted for this executable", index)
 		}
 		if strings.HasPrefix(value, "-") {
 			return fmt.Errorf("args[%d]: flag value must not start with '-'", index)
 		}
-		if pattern := identifierFlagPattern(command, flag); pattern != nil {
+		if pattern := policy.FlagValues[flag]; pattern != "" {
 			if !attached {
 				if index+1 == len(args) || strings.HasPrefix(args[index+1], "-") {
 					return fmt.Errorf("args[%d]: flag requires an identifier value", index)
 				}
 				value = args[index+1]
 			}
-			if (value == "" && command == "gcloud") || (value != "" && (!pattern.MatchString(value) || command != "gcloud" && len(value) > 63)) {
+			if match, err := regexp.MatchString(pattern, value); err != nil || !match {
 				return fmt.Errorf("args[%d]: invalid identifier value for %s", index, flag)
 			}
 		}
@@ -74,15 +64,28 @@ func validateArgs(command string, args []string, allowed []string) error {
 	return nil
 }
 
-func identifierFlagPattern(command, flag string) *regexp.Regexp {
-	switch command {
-	case "kubectl", "egctl":
-		if flag == "--namespace" || flag == "-n" || command == "kubectl" && (flag == "--container" || flag == "-c") {
-			return kubeLabel
+func validateCommandSafety(args []string, policy relay.CommandPolicy) error {
+	if len(policy.ReadOnlyPrefixes) != 0 {
+		allowed := false
+		for _, prefix := range policy.ReadOnlyPrefixes {
+			words := strings.Fields(prefix)
+			if len(args) >= len(words) && slices.Equal(args[:len(words)], words) {
+				allowed = true
+				break
+			}
 		}
-	case "gcloud":
-		if flag == "--project" {
-			return gcloudProject
+		if !allowed {
+			return fmt.Errorf("operation is outside the read-only allowlist: %w", os.ErrPermission)
+		}
+	}
+	for index, arg := range args {
+		if slices.Contains(policy.DeniedArgs, arg) {
+			return fmt.Errorf("args[%d]: action is outside the read-only allowlist: %w", index, os.ErrPermission)
+		}
+	}
+	if policy.DenyShellAfterDelimiter {
+		if boundary := slices.Index(args, "--"); boundary >= 0 && boundary+1 < len(args) && shellExecutable(args[boundary+1]) {
+			return fmt.Errorf("args[%d]: remote shell executables are not supported: %w", boundary+1, os.ErrPermission)
 		}
 	}
 	return nil

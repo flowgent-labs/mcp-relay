@@ -26,11 +26,11 @@ server:
     # Export MCP_RELAY_COMMAND_ENV_<NAME> when starting the server to expose <NAME> to command requests.
     # An explicit allowlist replaces the defaults. Use {} to disable commands.
     # The MCP caller owns the kubectl subcommand allowlist.
-    allowlist:
+    allow_commands:
       bash: ["echo", "ls", "cat", "find", "grep", "gcloud", "kubectl"]
       powershell: ["echo", "ls", "cat", "grep", "kubectl"]
       windos: ["echo", "ls", "version", "kubectl"]  # Windows Command Prompt.
-    # Per-executable flag lists replace built-in lists for that executable.
+    # Per-executable flag lists replace the default flag list.
     # allowed_flags:
     #   my-command: ["--project", "--format"]
     # Opt in only when this Relay is intended to read Cloud Logging.

@@ -60,11 +60,71 @@ type UpstreamEndpoint struct {
 }
 
 type CommandConfig struct {
-	Allowlist              map[string][]string `json:"allowlist"`
+	AllowCommands          map[string][]string `json:"allow_commands"`
 	AllowedFlags           map[string][]string `json:"allowed_flags"`
 	AllowGCloudLoggingRead bool                `json:"allow_gcloud_logging_read"`
 	Timeout                Duration            `json:"timeout"`
 	FileMaxBytes           int64               `json:"file_max_bytes"`
+}
+
+// CommandPolicy holds the defensive defaults for an executable.
+type CommandPolicy struct {
+	Flags                   []string
+	FlagValues              map[string]string
+	ReadOnlyPrefixes        []string
+	DeniedArgs              []string
+	DenyShellAfterDelimiter bool
+	HostEnv                 []string
+}
+
+func (c CommandConfig) DefaultCommandPolicy(name string) CommandPolicy {
+	const label = `^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$`
+	switch name {
+	case "egctl":
+		return CommandPolicy{
+			Flags:      []string{"--namespace", "-n"},
+			FlagValues: map[string]string{"--namespace": label, "-n": label},
+		}
+	case "find":
+		return CommandPolicy{
+			Flags:      []string{"-name", "-iname", "-path", "-type", "-maxdepth", "-mindepth", "-print", "-print0"},
+			DeniedArgs: []string{"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf"},
+		}
+	case "gcloud":
+		prefixes := []string{
+			"version", "info", "projects list", "projects describe",
+			"compute instances list", "compute instances describe",
+			"container clusters list", "container clusters describe",
+		}
+		if c.AllowGCloudLoggingRead {
+			prefixes = append(prefixes, "logging read")
+		}
+		return CommandPolicy{
+			ReadOnlyPrefixes: prefixes,
+			Flags:            []string{"--project", "--format", "--limit", "--quiet", "--freshness", "--order"},
+			FlagValues: map[string]string{
+				"--project": `^(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?(?:[a-z][-a-z0-9]{4,28}[a-z0-9]|[0-9]+)$`,
+			},
+		}
+	case "grep":
+		return CommandPolicy{Flags: []string{"-e", "-F", "-E", "-i", "-n", "-v", "-w", "-c", "-m"}}
+	case "kubectl":
+		return CommandPolicy{
+			Flags: []string{
+				"--namespace", "-n", "--request-timeout", "-o", "--output", "--field-selector",
+				"-l", "--selector", "--filename", "-f", "--dry-run", "--ignore-not-found", "--wait",
+				"--sort-by", "--since", "--since-time", "--tail", "--limit-bytes", "--timestamps",
+				"--previous", "-p", "--container", "-c", "--pod-running-timeout", "--image",
+				"--attach", "--profile", "--quiet",
+			},
+			FlagValues:              map[string]string{"--namespace": label, "-n": label, "--container": label, "-c": label},
+			DenyShellAfterDelimiter: true,
+			HostEnv:                 []string{"KUBECONFIG"},
+		}
+	case "ls":
+		return CommandPolicy{Flags: []string{"-a", "-l", "-la", "-al", "-h", "-lh"}}
+	}
+	return CommandPolicy{}
 }
 
 type SharedRoot struct {
@@ -117,8 +177,8 @@ func applyConfigDefault(cfg any) {
 		if c.FileMaxBytes == 0 {
 			c.FileMaxBytes = 128 << 20
 		}
-		if c.Allowlist == nil {
-			c.Allowlist = map[string][]string{
+		if c.AllowCommands == nil {
+			c.AllowCommands = map[string][]string{
 				"bash":       {"echo", "ls", "cat", "find", "grep", "gcloud", "kubectl"},
 				"powershell": {"echo", "ls", "cat", "grep", "kubectl"},
 				"windos":     {"echo", "ls", "version", "kubectl"},
@@ -180,14 +240,14 @@ func (c *CommandConfig) UnmarshalJSON(data []byte) error {
 	type wireConfig CommandConfig
 	value := wireConfig(*c)
 	// An explicit allowlist replaces the defaults instead of merging aliases.
-	value.Allowlist = nil
+	value.AllowCommands = nil
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
-	if value.Allowlist == nil {
-		value.Allowlist = c.Allowlist
+	if value.AllowCommands == nil {
+		value.AllowCommands = c.AllowCommands
 	}
 	*c = CommandConfig(value)
 	return nil

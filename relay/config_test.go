@@ -10,7 +10,7 @@ import (
 )
 
 func TestExampleMatchesBuiltInDefaults(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "config", "relay.example.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", "config", "relay.default.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ server:
       auth_header: X-API-Key
       strip_meta: false
   command:
-    allowlist:
+    allow_commands:
       bash: [echo, "cat"]  # Quoted and plain entries are supported.
 ...
 `
@@ -62,7 +62,7 @@ server:
 	if cfg.Queue.InboxRootOnHost != `C:\workspace\proj\` ||
 		cfg.Queue.EncryptKey != "it's # literal" || cfg.Proxy.Timeout != Duration(2*time.Second) ||
 		cfg.Proxy.PollInterval != Duration(100*time.Millisecond) ||
-		!reflect.DeepEqual(cfg.Server.Command.Allowlist, map[string][]string{"bash": {"echo", "cat"}}) {
+		!reflect.DeepEqual(cfg.Server.Command.AllowCommands, map[string][]string{"bash": {"echo", "cat"}}) {
 		t.Fatal("YAML overrides did not produce the expected configuration")
 	}
 	upstream := cfg.Server.Upstream

@@ -28,7 +28,7 @@ MCP Relay bridges a VM-based MCP server to host commands and named MCP upstreams
 
 ### Configure and run
 
-Copy the [shared configuration example](config/relay.example.yaml) to `relay.yaml`. Set `queue.inbox_root_on_host` to the parent of your project directories. Both processes use the same configuration and each project's `.cache/` queue.
+Copy the [shared default configuration](config/relay.default.yaml) to `relay.yaml`. Set `queue.inbox_root_on_host` to the parent of your project directories. Both processes use the same configuration and each project's `.cache/` queue.
 
 Run on the host from the source checkout.
 
@@ -46,9 +46,9 @@ Point MCPFather at `http://127.0.0.1:8080/` inside the VM. The whitepaper includ
 
 ### Command environment
 
-Command arguments are literal argv strings. Relay checks them again before execution: no control characters, up to 4,096 bytes per arg and 16,384 bytes total, and no leading `-` on values. Flags must be in the executable's built-in flag list or a replacement list under `server.command.allowed_flags.<executable>`. This does not override existing command or operation restrictions. Windows CMD built-ins that require shell evaluation are not supported; allowlist standalone executables instead.
+Use `server.command.allow_commands` to list allowed executables by shell. Arguments stay as literal argv strings and are checked for length and control characters. Flags use `server.command.allowed_flags.<executable>` or the default flag policy. Windows CMD built-ins that require shell evaluation are unsupported.
 
-For the Cloud Logging virtual tools, explicitly set `server.command.allow_gcloud_logging_read: true` on the Relay execution host. It permits only `gcloud logging read` in addition to the existing read-only operations. Scope the host's GCP credentials and keep the Relay listener restricted to trusted clients.
+For Cloud Logging virtual tools, set `server.command.allow_gcloud_logging_read: true` on the Relay execution host. This permits `gcloud logging read` alongside the default read-only operations. [Default configuration](config/relay.default.yaml)
 
 Export `MCP_RELAY_COMMAND_ENV_<NAME>` in the server's startup environment to allow injection through `params.env.NAME`. Relay expands `$NAME` and `${NAME}` in those environment values and checks each result against the configured export; argv itself is never expanded. `HOME` comes from the execution account. Command result logs include injected keys and values, so export only values that can be logged.
 
@@ -57,7 +57,7 @@ export MCP_RELAY_COMMAND_ENV_KUBECONFIG="$HOME/.kube/config.gke.myproject_automa
 export MCP_RELAY_COMMAND_ENV_KUBE_LOG_LEVEL=1
 ```
 
-When the request omits `params.env.KUBECONFIG`, `kubectl` uses `KUBECONFIG` from the server's startup environment. [Configuration example](config/relay.example.yaml)
+When the request omits `params.env.KUBECONFIG`, `kubectl` uses `KUBECONFIG` from the server's startup environment. [Default configuration](config/relay.default.yaml)
 
 ### Inspect an encrypted queue
 
