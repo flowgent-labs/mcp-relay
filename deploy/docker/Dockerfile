@@ -6,11 +6,10 @@ ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.work ./
-COPY queue/ queue/
-COPY relay/ relay/
-COPY mcp-relay-proxy/ mcp-relay-proxy/
-COPY mcp-relay-server/ mcp-relay-server/
-RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /out/ ./mcp-relay-proxy ./mcp-relay-server
+COPY pkg/ pkg/
+RUN export CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+    && go build -trimpath -o /out/mcp-relay-proxy ./pkg/proxy \
+    && go build -trimpath -o /out/mcp-relay-server ./pkg/server
 
 FROM ${RUNTIME_IMAGE} AS runtime
 RUN apk add --no-cache ca-certificates git \

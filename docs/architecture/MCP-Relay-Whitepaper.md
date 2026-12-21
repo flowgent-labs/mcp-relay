@@ -73,4 +73,4 @@ Restrict write access to the shared directory and keep the proxy on a trusted li
 
 ## Reference Implementation and Verification
 
-The main entry points are [proxy](../../mcp-relay-proxy/main.go), [server](../../mcp-relay-server/main.go), and [queue](../../queue/queue.go). The [test commands](../../README.md#test) cover queue recovery, concurrent dispatch, upstream routing, and command artifact handling.
+The main entry points are [proxy](../../pkg/proxy/main.go), [server](../../pkg/server/main.go), and [queue](../../pkg/queue/queue.go). The [test commands](../../README.md#test) cover queue recovery, concurrent dispatch, upstream routing, and command artifact handling.

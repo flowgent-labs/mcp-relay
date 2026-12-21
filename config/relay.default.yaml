@@ -10,6 +10,9 @@ proxy:
   timeout: 60s
   poll_interval: 500ms  # Omit to inherit queue.poll_interval.
 
+logging:
+  level: INFO  # DEBUG includes captured command stdout and stderr.
+
 server:
   upstream:
     timeout: 30s
@@ -23,13 +26,29 @@ server:
   command:
     timeout: 30s
     file_max_bytes: 134217728  # 128 MiB
-    # Export MCP_RELAY_COMMAND_ENV_<NAME> when starting the server to expose <NAME> to command requests.
-    # An explicit allowlist replaces the defaults. Use {} to disable commands.
-    # Scope operations with the execution account's permissions.
-    allow_commands:
-      bash: ["echo", "ls", "cat", "find", "grep", "gcloud", "kubectl"]
-      powershell: ["echo", "ls", "cat", "grep", "kubectl"]
-      windos: ["echo", "ls", "version", "kubectl"]  # Windows Command Prompt.
-    # Per-executable flag lists replace the default flag list.
+    permissions:
+      prefix_envs: ["KUBE_", "KUBECONFIG"]
+      # An explicit allow list replaces the defaults. Use [] to disable commands.
+      allow:
+        - "Bash(kubectl *)"
+        - "Bash(gcloud *)"
+        - "Bash(make *)"
+        - "Bash(cargo build *)"
+        - "Bash(cargo check *)"
+        - "Bash(cargo test *)"
+        - "Bash(go *)"
+        - "Bash(java *)"
+        - "Bash(mvn *)"
+        - "Bash(mvnw *)"
+        - "Bash(gradle *)"
+        - "Bash(gradlew *)"
+        - "WebFetch(domain:github.com)"
+      deny:
+        - "Read(.credentials)"
+        - "Read(./.env)"
+        - "Read(./.env.*)"
+        - "Read(./secrets/**)"
+        - "Read(.claude/settings.json)"
+    # Per-executable flag lists replace the default flag list, where present.
     # allowed_flags:
     #   my-command: ["--project", "--format"]

@@ -33,31 +33,32 @@ Copy the [shared default configuration](config/relay.default.yaml) to `relay.yam
 Run on the host from the source checkout.
 
 ```sh
-go run ./mcp-relay-server -config relay.yaml
+go run ./pkg/server -config relay.yaml
 ```
 
 Run in the VM from its source checkout.
 
 ```sh
-go run ./mcp-relay-proxy -config relay.yaml
+go run ./pkg/proxy -config relay.yaml
 ```
 
 Point MCPFather at `http://127.0.0.1:8080/` inside the VM. The whitepaper includes a [command request and artifact response](docs/architecture/MCP-Relay-Whitepaper.md#3-mcpfather-command-request).
 
-### Command environment
+### Command permissions
 
-Use `server.command.allow_commands` to list allowed executables by shell. Arguments stay as literal argv strings and are checked for length and control characters. Flags use `server.command.allowed_flags.<executable>` or the default flag policy. Windows CMD built-ins that require shell evaluation are unsupported.
+Use `server.command.permissions` to configure Claude Code-style rules such as `Bash(go *)`, `PowerShell(Get-Content *)` and `WinDOS(kubectl *)`. Deny rules take priority, and requests that require approval are refused by the unattended server. The server passes literal argv and runs commands with the host account's permissions. Existing configs must replace `allow_commands` with `permissions.allow`. [Default configuration](config/relay.default.yaml)
 
-Allowing `gcloud` also permits `gcloud logging read` without a separate switch. Relay does not authorize individual `gcloud` or `kubectl` subcommands; scope operations with the host account's GCP IAM and Kubernetes RBAC. Remove the retired `server.command.allow_gcloud_logging_read` key from existing configs before upgrading. [Default configuration](config/relay.default.yaml)
+The matcher supports `Read` and `WebFetch` rules for structured inputs. Relay checks explicit file operands of recognized readers against `Read` rules. Programs control their own filesystem and network access, and upstream MCP routing uses its configured endpoint.
 
-Export `MCP_RELAY_COMMAND_ENV_<NAME>` in the server's startup environment to allow injection through `params.env.NAME`. Relay expands `$NAME` and `${NAME}` in those environment values and checks each result against the configured export; argv itself is never expanded. `HOME` comes from the execution account. Command result logs include injected keys and values, so export only values that can be logged.
+`permissions.prefix_envs` allows request variables such as `KUBE_LOG_LEVEL` by default. A name ending in `_` or `*` matches a prefix. Other entries match a single name. Set `MCP_RELAY_COMMAND_ENV_<NAME>` on the host to pin an allowed variable to a value. Relay expands `$NAME` and `${NAME}` only in environment values using host exports and the execution account's `HOME`.
 
 ```sh
 export MCP_RELAY_COMMAND_ENV_KUBECONFIG="$HOME/.kube/config.gke.myproject_automation"
-export MCP_RELAY_COMMAND_ENV_KUBE_LOG_LEVEL=1
 ```
 
-When the request omits `params.env.KUBECONFIG`, `kubectl` uses `KUBECONFIG` from the server's startup environment. [Default configuration](config/relay.default.yaml)
+A requested `KUBECONFIG` must match the host pin or the server's `KUBECONFIG`. When the request omits it, `kubectl` uses its inherited host configuration.
+
+`logging.level: INFO` logs command outcomes and output sizes. Set `DEBUG` to include captured stdout, stderr, and the injected environment.
 
 ### Inspect an encrypted queue
 
@@ -66,7 +67,7 @@ New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade b
 Run this standalone script from the project root with Git Bash on Windows or Bash on Linux and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
 
 ```sh
-bash queue/debug/openssl-dump.sh .cache/app.log
+bash pkg/queue/debug/openssl-dump.sh .cache/app.log
 ```
 
 The script resolves the key from its second argument, `MCP_RELAY_QUEUE_KEY`, or the current project's local Git origin URL, in that order. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
@@ -74,8 +75,8 @@ The script resolves the key from its second argument, `MCP_RELAY_QUEUE_KEY`, or 
 ### Test
 
 ```sh
-go test -race ./... ./mcp-relay-proxy/... ./mcp-relay-server/...
-go vet ./... ./mcp-relay-proxy/... ./mcp-relay-server/...
+go test -race ./... ./pkg/proxy/... ./pkg/server/...
+go vet ./... ./pkg/proxy/... ./pkg/server/...
 helm lint deploy/helm/mcp-relay
 ```
 
