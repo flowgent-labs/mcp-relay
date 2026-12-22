@@ -5,6 +5,11 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
   workflow_call:
+    inputs:
+      source_sha:
+        description: Exact merged commit to build and test
+        required: true
+        type: string
     outputs:
       artifact_attempt:
         description: Run attempt that uploaded the promotion artifact
@@ -17,6 +22,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  SOURCE_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha }}
+
 jobs:
   build-and-test:
     name: Build and test
@@ -25,10 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - name: Test release CI selection
-        run: bash .github/scripts/test-select-release-ci.sh
+      - name: Test release source and CI selection
+        run: |
+          bash .github/scripts/test-select-release-ci.sh
+          bash .github/scripts/test-release-source.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -54,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -84,20 +94,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - name: Derive PR artifact versions
         id: names
         env:
           PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           base_version=$(awk '/^version:/ {print $2; exit}' deploy/helm/mcp-relay/Chart.yaml)
           test -n "$base_version"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-          echo "dirty_tag=dirty-pr${PR}-${HEAD_SHA:0:12}-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-          echo "chart_version=${base_version}-dirty.pr${PR}.g${HEAD_SHA:0:12}.r${GITHUB_RUN_ID}.a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "dirty_tag=dirty-pr${PR}-${SOURCE_SHA:0:12}-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "chart_version=${base_version}-dirty.pr${PR}.g${SOURCE_SHA:0:12}.r${GITHUB_RUN_ID}.a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
@@ -117,7 +126,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
+            org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
           outputs: type=image,name=${{ steps.names.outputs.image_prefix }}-proxy,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
           cache-from: type=gha,scope=mcp-relay-proxy
           cache-to: type=gha,mode=max,scope=mcp-relay-proxy,ignore-error=true
@@ -131,7 +140,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
+            org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
           outputs: type=image,name=${{ steps.names.outputs.image_prefix }}-server,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
           cache-from: type=gha,scope=mcp-relay-server
           cache-to: type=gha,mode=max,scope=mcp-relay-server,ignore-error=true

@@ -22,6 +22,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      source_sha: ${{ steps.source.outputs.source_sha }}
       run_id: ${{ steps.source.outputs.run_id }}
       attempt: ${{ steps.source.outputs.attempt }}
       version: ${{ steps.version.outputs.version }}
@@ -39,23 +40,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          git fetch --no-tags origin "refs/pull/${PR}/head"
-          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'FETCH_HEAD^{tree}')" || {
-            echo "::error::The merge tree differs from the PR head."
-            exit 1
-          }
-          runs=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f event=pull_request -f head_sha="$HEAD_SHA" -f branch="$HEAD_REF" -f per_page=100)
-          run=$(jq -c --argjson pr "$PR" --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" \
-            --arg branch "$HEAD_REF" -f .github/scripts/select-release-ci.jq <<<"$runs")
-          if [[ -z "$run" ]]; then
-            echo "::notice::No matching successful CI run for PR #$PR at $HEAD_SHA. The release will build and test it."
-            exit 0
-          fi
-          echo "run_id=$(jq -r '.id' <<<"$run")" >> "$GITHUB_OUTPUT"
-          echo "attempt=$(jq -r '.run_attempt' <<<"$run")" >> "$GITHUB_OUTPUT"
+          RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: bash .github/scripts/release-source.sh
       - name: Determine release version
         id: version
         env:
@@ -80,13 +66,15 @@ jobs:
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
   rebuild:
-    name: Build and test missing release artifacts
+    name: Build and test the merged source
     needs: prepare
     if: needs.prepare.outputs.run_id == ''
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/ci.yml
+    with:
+      source_sha: ${{ needs.prepare.outputs.source_sha }}
 
   publish:
     name: Promote tested images and Helm chart
@@ -124,6 +112,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
           PR: ${{ github.event.pull_request.number }}
           CI_RUN_ID: ${{ needs.prepare.outputs.run_id || github.run_id }}
