@@ -52,6 +52,10 @@ Use `server.command.permissions` to configure Claude Code-style rules such as `B
 
 The matcher supports `Read` and `WebFetch` rules for structured inputs. Relay checks explicit file operands of recognized readers against `Read` rules. Programs control their own filesystem and network access, and upstream MCP routing uses its configured endpoint.
 
+For binary command downloads, use `output: {"mode":"file","stream":"stdout"}` in the command request. Relay keeps stderr separate and discards the artifact if the command fails or exceeds the byte limit. Successful artifact metadata includes `stream: "stdout"`; without this option, artifacts still contain both streams.
+
+Command requests can carry `stdin_base64` as single-line standard Base64, up to 64 KiB decoded. Relay validates and decodes it directly to the process's stdin without shell expansion or adding it to argv. Command authorization and the executing account's permissions still apply.
+
 `permissions.prefix_envs` allows request variables such as `KUBE_LOG_LEVEL` by default. A name ending in `_` or `*` matches a prefix. Other entries match a single name. Set `MCP_RELAY_COMMAND_ENV_<NAME>` on the host to pin an allowed variable to a value. Relay expands `$NAME` and `${NAME}` only in environment values using host exports and the execution account's `HOME`.
 
 ```sh

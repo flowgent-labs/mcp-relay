@@ -4,6 +4,7 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,12 +33,14 @@ type Runner struct {
 }
 
 type params struct {
-	Shell   string            `json:"shell"`
-	Command string            `json:"command"`
-	Args    []string          `json:"args"`
-	Env     map[string]string `json:"env"`
-	Output  struct {
+	Shell       string            `json:"shell"`
+	Command     string            `json:"command"`
+	Args        []string          `json:"args"`
+	StdinBase64 string            `json:"stdin_base64"`
+	Env         map[string]string `json:"env"`
+	Output      struct {
 		Mode     string `json:"mode"`
+		Stream   string `json:"stream"`
 		Path     string `json:"path"`
 		MaxBytes int64  `json:"max_bytes"`
 	} `json:"output"`
@@ -98,10 +101,17 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 	if p.Output.Mode != "inline" && p.Output.Mode != "file" {
 		return nil, invalidParams("output.mode must be inline or file")
 	}
+	if p.Output.Stream != "" && (p.Output.Stream != "stdout" || p.Output.Mode != "file") {
+		return nil, invalidParams("output.stream must be stdout and requires file mode")
+	}
 	if p.Output.MaxBytes < 0 || p.Output.MaxBytes > r.cfg.FileMaxBytes {
 		return nil, invalidParams("output.max_bytes exceeds the configured limit or is negative")
 	}
 	if err := validateArgv(p.Args); err != nil {
+		return nil, invalidParams(err.Error())
+	}
+	stdin, err := decodeStdin(p.StdinBase64)
+	if err != nil {
 		return nil, invalidParams(err.Error())
 	}
 
@@ -135,6 +145,9 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
 	cmd.Dir = r.projectDir
+	if len(stdin) != 0 {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 
 	extension, valid := artifactExtension(p.Output.Path)
 	if !valid {
@@ -150,7 +163,10 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 	}
 	defer artifact.discard()
 	cmd.Stdout = io.MultiWriter(out, artifact)
-	cmd.Stderr = io.MultiWriter(errOut, artifact)
+	cmd.Stderr = errOut
+	if p.Output.Stream == "" {
+		cmd.Stderr = io.MultiWriter(errOut, artifact)
+	}
 
 	if len(env) != 0 {
 		entry.env = env
@@ -165,6 +181,22 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		result.ExitCode = cmd.ProcessState.ExitCode()
 	}
 	entry.exitCode = result.ExitCode
+	if started && p.Output.Stream == "stdout" {
+		switch {
+		case artifact.output.err != nil:
+			return nil, artifactError(artifact.output.err, result)
+		case err != nil:
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil, commandError("command timed out", "timeout", result)
+			}
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return nil, commandError("command canceled", "canceled", result)
+			}
+			return nil, commandError("command failed; no artifact was published", "execution_failed", result)
+		case artifact.output.truncated:
+			return nil, commandError("command output exceeded max_bytes", "artifact_too_large", result)
+		}
+	}
 	if started {
 		if artifact.output.err != nil {
 			return nil, artifactError(artifact.output.err, result)
@@ -173,6 +205,7 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		if publishErr != nil {
 			return nil, artifactError(publishErr, result)
 		}
+		stats.Stream = p.Output.Stream
 		result.Artifact = &stats
 		entry.artifact = &stats
 	}
@@ -194,6 +227,18 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 
 func invalidParams(message string) *relay.RPCError {
 	return &relay.RPCError{Code: -32602, Message: "invalid params", Data: message}
+}
+
+func decodeStdin(encoded string) ([]byte, error) {
+	const maxBytes = 64 << 10
+	if len(encoded) > (maxBytes+2)/3*4 || strings.ContainsAny(encoded, "\r\n") {
+		return nil, errors.New("stdin_base64 must be single-line Base64 encoding no more than 64 KiB of data")
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(data) > maxBytes {
+		return nil, errors.New("stdin_base64 is invalid or its decoded data exceeds 64 KiB")
+	}
+	return data, nil
 }
 
 type commandFailure struct {

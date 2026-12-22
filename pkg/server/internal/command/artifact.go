@@ -42,6 +42,7 @@ type metadata struct {
 	LineCount      int64           `json:"line_count"`
 	SizeBytes      int64           `json:"size_bytes"`
 	Truncated      bool            `json:"truncated"`
+	Stream         string          `json:"stream,omitempty"`
 	NextCursor     *int64          `json:"next_cursor"`
 	FirstTimestamp json.RawMessage `json:"first_timestamp,omitempty"`
 	LastTimestamp  json.RawMessage `json:"last_timestamp,omitempty"`

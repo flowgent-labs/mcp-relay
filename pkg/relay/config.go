@@ -99,7 +99,7 @@ func DefaultCommandPolicy(name string) CommandPolicy {
 		}
 	case "gcloud":
 		return CommandPolicy{
-			Flags: []string{"--project", "--format", "--limit", "--quiet", "--freshness", "--order"},
+			Flags: []string{"--project", "--format", "--limit", "--quiet", "--freshness", "--order", "--range", "--verbosity", "--location", "--no-use-legacy-sql"},
 			FlagValues: map[string]string{
 				"--project": `^(?:[A-Za-z0-9][A-Za-z0-9.-]*:)?(?:[a-z][-a-z0-9]{4,28}[a-z0-9]|[0-9]+)$`,
 			},
