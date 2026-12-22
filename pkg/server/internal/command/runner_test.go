@@ -302,14 +302,17 @@ func TestCommandLogs(t *testing.T) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
 	var first, last map[string]any
-	var invocation loggedInvocation
+	var invocation struct {
+		loggedInvocation
+		StagingPath string `json:"artifact_temp_path"`
+	}
 	if err := decoder.Decode(&first); err != nil {
 		t.Fatal(err)
 	}
 	if err := decoder.Decode(&invocation); err != nil {
 		t.Fatal(err)
 	}
-	checkLoggedInvocation(t, request, invocation)
+	checkLoggedInvocation(t, request, invocation.loggedInvocation)
 	if err := decoder.Decode(&last); err != nil {
 		t.Fatal(err)
 	}
@@ -322,6 +325,13 @@ func TestCommandLogs(t *testing.T) {
 	if bytes.Contains(logs.Bytes(), []byte(`"stderr":`)) || bytes.Contains(logs.Bytes(), []byte(`"stdout":`)) ||
 		bytes.Contains(logs.Bytes(), []byte("before exit")) {
 		t.Fatal("INFO logs included process output")
+	}
+	hostPath, _ := last["artifact_path"].(string)
+	if filepath.Dir(invocation.StagingPath) != r.artifacts.hostDir ||
+		!strings.HasPrefix(filepath.Base(invocation.StagingPath), ".relay-output-") ||
+		filepath.Dir(hostPath) != r.artifacts.hostDir ||
+		last["artifact_vm_path"] != r.artifacts.vmDir+"/"+filepath.Base(hostPath) {
+		t.Fatalf("unexpected artifact paths in command logs: %s", logs.Bytes())
 	}
 }
 
@@ -569,9 +579,15 @@ func TestArtifactStagingAndPublicationStayInMailbox(t *testing.T) {
 	}
 	defer artifact.discard()
 	dir := filepath.Join(mailbox, "artifacts")
-	if _, err := os.Stat(filepath.Join(dir, artifact.temp)); err != nil {
+	staging := filepath.Join(dir, artifact.temp)
+	if info, err := os.Stat(staging); err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("staging output was not in the mailbox: %v", err)
 	}
+	staged, err := artifact.file.Stat()
+	if err != nil {
+		t.Fatalf("could not identify the open staging file: %v", err)
+	}
+	t.Logf("Staging file: %s", staging)
 	if _, err := artifact.Write([]byte("mailbox output\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -582,6 +598,11 @@ func TestArtifactStagingAndPublicationStayInMailbox(t *testing.T) {
 	if got := readArtifact(t, runner, mailbox, &stats); got != "mailbox output\n" {
 		t.Fatalf("artifact contents = %q", got)
 	}
+	published, err := os.Stat(stats.HostPath)
+	if err != nil || !os.SameFile(staged, published) {
+		t.Fatalf("publication did not rename the original staging file: %v", err)
+	}
+	t.Logf("Published artifact: host=%s vm=%s", stats.HostPath, stats.VMPath)
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(stats.HostPath) {
 		t.Fatalf("expected only the published file in the mailbox: %v, %v", entries, err)

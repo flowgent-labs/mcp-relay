@@ -124,13 +124,14 @@ func validLocalPath(name string) bool {
 }
 
 func (s *artifactStore) create(id json.RawMessage, extension string, limit int64) (*artifactFile, error) {
-	temp := ".relay-output-" + rand.Text()
-	f, err := s.root.OpenFile(temp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	// The staging name is relative to the opened mailbox artifacts directory.
+	tempName := ".relay-output-" + rand.Text()
+	f, err := s.root.OpenFile(tempName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, err
 	}
 	return &artifactFile{
-		store: s, file: f, temp: temp, requestID: artifactRequestID(id), extension: extension,
+		store: s, file: f, temp: tempName, requestID: artifactRequestID(id), extension: extension,
 		output: limitedWriter{dst: f, remaining: limit},
 	}, nil
 }
