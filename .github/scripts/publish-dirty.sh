@@ -25,7 +25,7 @@ for platform in linux/amd64 linux/arm64; do
   server_platform_ref="${IMAGE_PREFIX}-server@$server_digest"
   docker pull --platform "$platform" "$proxy_platform_ref"
   docker pull --platform "$platform" "$server_platform_ref"
-  MCP_RELAY_TEST_PLATFORM="$platform" bash deploy/docker/smoke.sh "$proxy_platform_ref" "$server_platform_ref"
+  MCP_RELAY_TEST_PLATFORM="$platform" make test-it PROXY_IMAGE="$proxy_platform_ref" SERVER_IMAGE="$server_platform_ref"
 done
 
 work=$(mktemp -d)

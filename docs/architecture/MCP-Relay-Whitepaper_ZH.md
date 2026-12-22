@@ -73,4 +73,4 @@ Proxy 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.artifact
 
 ## 参考实现与验证
 
-入口见 [proxy](../../pkg/proxy/main.go)、[server](../../pkg/server/main.go) 和[队列实现](../../pkg/queue/queue.go)。[测试命令](../../README.md#test)覆盖队列恢复、并发分发、上游路由与命令产物处理。
+入口见 [proxy](../../pkg/proxy/main.go)、[server](../../pkg/server/main.go) 和[队列实现](../../pkg/queue/queue.go)。[测试命令](../../README.md#build-and-test)覆盖队列恢复、并发分发、上游路由与命令产物处理。

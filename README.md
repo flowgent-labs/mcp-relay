@@ -68,21 +68,23 @@ Start the Windows server from PowerShell, Command Prompt, or Git Bash. The reque
 
 New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade both Relay binaries together. The updated Relay can read existing AES-GCM records alongside new records in the same queue.
 
-Run this standalone script from the mailbox workspace root with Git Bash on Windows or Bash on Linux and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
+Run this standalone script with Bash and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
 
 ```sh
-bash pkg/queue/debug/openssl-dump.sh .cache/app.log
+bash /path/to/mcp-relay/pkg/queue/debug/queue-dump.sh /path/to/workspace/.cache/app.log
 ```
 
-The script resolves the key from its second argument, `MCP_RELAY_QUEUE_KEY`, or `.git/objects/k/relay.queue-key` in the current workspace, in that order. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
+The script first uses its second argument or `MCP_RELAY_QUEUE_KEY`. It then searches the queue's directory and its ancestors for `.git/objects/k/relay.queue-key`, with the current workspace as a fallback for copied logs. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
 
-### Test
+### Build and test
 
 ```sh
-go test -race ./... ./pkg/proxy/... ./pkg/server/...
-go vet ./... ./pkg/proxy/... ./pkg/server/...
-helm lint deploy/helm/mcp-relay
+make build
+make test-ut
+make build-image && make test-it
 ```
+
+`make build` writes both binaries to `bin/<os>-<arch>/`. Use `make build-all` for Linux, macOS, and Windows builds. The integration target requires Docker, Bash, curl, and jq. Use `PROXY_IMAGE` and `SERVER_IMAGE` to test images already loaded locally.
 
 ## Deployment
 
