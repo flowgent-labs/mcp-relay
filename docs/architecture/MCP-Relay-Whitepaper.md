@@ -19,7 +19,7 @@ MCP Relay lets a VM-based MCP server use approved host tools and named MCP upstr
 | --- | --- |
 | MCPFather | Receives tool calls from clients such as OpenCode and forwards virtual-tool requests to the proxy. It can copy a returned artifact into its working directory. |
 | `mcp-relay-proxy` | Receives JSON-RPC 2.0 over HTTP, appends requests to the queue, and returns responses matched by ID. |
-| `mcp-relay-server` | Discovers queues in `queue.mbox_host_path` and its direct children, runs one worker per active queue, and publishes responses and artifacts. |
+| `mcp-relay-server` | Discovers the configured mailbox and corresponding mailboxes in direct child projects, runs one worker per active queue, and publishes responses and artifacts. |
 
 A host project or shared parent directory is mounted at `/workspace` in its VM. The proxy writes `.cache/app.log` in that directory. The server reads the corresponding host queue and writes `app.out` next to it. Both processes read the same `relay.yaml`. [Default configuration](../../config/relay.default.yaml)
 
@@ -48,13 +48,13 @@ MCPFather declares the virtual tool as `kind: command`. It forwards a JSON-RPC 2
 }
 ```
 
-The runner resolves an allowlisted command and passes arguments separately in the host project directory. It merges stdout and stderr into one file in the host inbox, named with the request ID and local timestamp. An identical copy under `/workspace/.cache/artifacts/` is available to MCPFather. Windows uses filename-safe offsets such as `+0800`. The extension comes from `output.path` and defaults to `.log`.
+The runner resolves an allowlisted command and passes arguments separately in the host project directory. It captures command output in the mailbox's `artifacts/` directory and names the file with the request ID and local timestamp. The host and VM paths identify the same file. Windows uses filename-safe offsets such as `+0800`. The extension comes from `output.path` and defaults to `.log`.
 
 ```json
 {
   "jsonrpc": "2.0", "id": "cmd-001",
   "result": {"exit_code": 0, "stderr": "", "artifact": {
-    "host_path": "/srv/projects/cmd-001_20261220T142300041+00:00.txt",
+    "host_path": "/srv/projects/.cache/artifacts/cmd-001_20261220T142300041+00:00.txt",
     "vm_path": "/workspace/.cache/artifacts/cmd-001_20261220T142300041+00:00.txt",
     "line_count": 1, "size_bytes": 12, "truncated": false, "next_cursor": null
   }}
@@ -69,7 +69,7 @@ The proxy returns this response by ID. MCPFather can consume `result.artifact.vm
 
 ## Security Considerations
 
-Restrict access to the shared directory and keep the proxy on a trusted listener. The host account executes allowlisted programs with its own permissions. The default key lives in `.git/objects/k/relay.queue-key` on the shared workspace mount. Use an explicit shared key kept separately when isolating key access from queue access. Artifact files follow filesystem access controls.
+Restrict access to the shared directory and keep the proxy on a trusted listener. The host account executes allowlisted programs with its own permissions. The default key lives in `.git/objects/k/relay.queue-key` inside the shared mailbox. Use an explicit shared key kept separately when isolating key access from queue access. Artifact files follow filesystem access controls.
 
 ## Reference Implementation and Verification
 

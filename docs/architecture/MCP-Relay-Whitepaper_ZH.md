@@ -19,7 +19,7 @@ MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名�
 | --- | --- |
 | MCPFather | 接收 OpenCode 等客户端的工具调用，将虚拟工具请求转发给 proxy，并可将返回的产物复制到自己的工作目录。 |
 | `mcp-relay-proxy` | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
-| `mcp-relay-server` | 扫描 `queue.mbox_host_path` 及其直接子目录的队列，为每条活跃队列维护一个 worker，并发布响应和产物。 |
+| `mcp-relay-server` | 发现配置的邮箱和直接子项目的对应邮箱，为每条活跃队列维护一个 worker，并发布响应和产物。 |
 
 宿主机项目或包含多个仓库的父目录挂载为 VM 的 `/workspace`。Proxy 在该目录写入 `.cache/app.log`，server 读取宿主机对应文件，并在同一队列目录写入 `app.out`。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.default.yaml)
 
@@ -48,13 +48,13 @@ MCPFather 将虚拟工具配置为 `kind: command`，并向 relay 的 HTTP 入�
 }
 ```
 
-命令执行器在宿主机项目目录中启动白名单程序并独立传参。Server 将 stdout 与 stderr 合并成一个文件，原件写到宿主机 inbox 根目录，文件名包含请求 ID 和本地时间。相同内容发布到 `/workspace/.cache/artifacts/` 供 MCPFather 读取。Windows 文件名使用 `+0800` 这类时区格式。扩展名取自 `output.path`，默认为 `.log`。
+命令执行器在宿主机项目目录中启动白名单程序并独立传参。Server 将命令输出写入邮箱的 `artifacts/` 目录，文件名包含请求 ID 和本地时间。宿主机路径和 VM 路径指向同一份文件。Windows 文件名使用 `+0800` 这类时区格式。扩展名取自 `output.path`，默认为 `.log`。
 
 ```json
 {
   "jsonrpc": "2.0", "id": "cmd-001",
   "result": {"exit_code": 0, "stderr": "", "artifact": {
-    "host_path": "/srv/projects/cmd-001_20261220T142300041+00:00.txt",
+    "host_path": "/srv/projects/.cache/artifacts/cmd-001_20261220T142300041+00:00.txt",
     "vm_path": "/workspace/.cache/artifacts/cmd-001_20261220T142300041+00:00.txt",
     "line_count": 1, "size_bytes": 12, "truncated": false, "next_cursor": null
   }}
@@ -69,7 +69,7 @@ Proxy 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.artifact
 
 ## 安全考虑
 
-限制共享目录的访问权限，并将 proxy 监听在可信入口。白名单程序以宿主机账号权限运行。默认队列密钥保存在共享工作区的 `.git/objects/k/relay.queue-key`。如需隔离队列和密钥的访问权限，单独配置共享密钥。产物文件依赖文件系统权限。
+限制共享目录的访问权限，并将 proxy 监听在可信入口。白名单程序以宿主机账号权限运行。默认队列密钥保存在共享邮箱的 `.git/objects/k/relay.queue-key`。如需隔离队列和密钥的访问权限，单独配置共享密钥。产物文件依赖文件系统权限。
 
 ## 参考实现与验证
 

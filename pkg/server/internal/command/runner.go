@@ -55,7 +55,7 @@ type fileResult struct {
 	Artifact metadata `json:"artifact"`
 }
 
-func NewRunner(shared relay.SharedRoot, inboxDir, projectDir string, cfg Config, logger *slog.Logger) (*Runner, error) {
+func NewRunner(shared relay.SharedRoot, projectDir string, cfg Config, logger *slog.Logger) (*Runner, error) {
 	cfg = cfg.WithDefaults()
 	if cfg.FileMaxBytes < 0 {
 		return nil, errors.New("server.command.file_max_bytes must be positive")
@@ -64,7 +64,7 @@ func NewRunner(shared relay.SharedRoot, inboxDir, projectDir string, cfg Config,
 	if err != nil {
 		return nil, fmt.Errorf("server.command.permissions: %w", err)
 	}
-	artifacts, err := newArtifactStore(inboxDir, shared)
+	artifacts, err := newArtifactStore(shared)
 	if err != nil {
 		return nil, err
 	}

@@ -484,17 +484,14 @@ func readArtifact(t *testing.T, r *Runner, shared string, stats *metadata) strin
 		t.Fatal("command did not return an artifact")
 	}
 	name := filepath.Base(stats.HostPath)
-	if filepath.Dir(stats.HostPath) != r.artifacts.inbox.Name() || !strings.HasPrefix(name, "cmd-test_") ||
+	if r.artifacts.root.Name() != filepath.Join(shared, "artifacts") ||
+		filepath.Dir(stats.HostPath) != r.artifacts.root.Name() || !strings.HasPrefix(name, "cmd-test_") ||
 		stats.VMPath != "/vm/shared/artifacts/"+name {
 		t.Fatalf("incorrect artifact paths: %+v", stats)
 	}
 	host, err := os.ReadFile(stats.HostPath)
 	if err != nil {
 		t.Fatal(err)
-	}
-	vm, err := os.ReadFile(filepath.Join(shared, "artifacts", name))
-	if err != nil || !bytes.Equal(vm, host) {
-		t.Fatalf("VM copy does not match: %v", err)
 	}
 	return string(host)
 }
@@ -564,6 +561,39 @@ func TestArtifactNameReservationKeepsExistingFile(t *testing.T) {
 	}
 }
 
+func TestArtifactStagingAndPublicationStayInMailbox(t *testing.T) {
+	runner, mailbox := testRunner(t, 0)
+	artifact, err := runner.artifacts.create(json.RawMessage(`"cmd-test"`), ".log", 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer artifact.discard()
+	dir := filepath.Join(mailbox, "artifacts")
+	if _, err := os.Stat(filepath.Join(dir, artifact.temp)); err != nil {
+		t.Fatalf("staging output was not in the mailbox: %v", err)
+	}
+	if _, err := artifact.Write([]byte("mailbox output\n")); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := artifact.publish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readArtifact(t, runner, mailbox, &stats); got != "mailbox output\n" {
+		t.Fatalf("artifact contents = %q", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(stats.HostPath) {
+		t.Fatalf("expected only the published file in the mailbox: %v, %v", entries, err)
+	}
+	for _, workspace := range []string{runner.projectDir, filepath.Dir(runner.projectDir)} {
+		entries, err := os.ReadDir(workspace)
+		if err != nil || len(entries) != 1 || !entries[0].IsDir() {
+			t.Fatalf("unexpected output in %s: %v, %v", workspace, entries, err)
+		}
+	}
+}
+
 func testRunner(t *testing.T, timeout time.Duration) (*Runner, string) {
 	t.Helper()
 	inbox := t.TempDir()
@@ -577,7 +607,7 @@ func testRunner(t *testing.T, timeout time.Duration) (*Runner, string) {
 		t.Fatal(err)
 	}
 	missing := missingExecutable(root)
-	runner, err := NewRunner(relay.SharedRoot{Host: root, VM: "/vm/shared"}, inbox, project, Config{
+	runner, err := NewRunner(relay.SharedRoot{Host: root, VM: "/vm/shared"}, project, Config{
 		Timeout:     relay.Duration(timeout),
 		Permissions: permission.Config{Allow: []string{testExecutableRule(exe), testExecutableRule(missing)}},
 		AllowedFlags: map[string][]string{

@@ -262,7 +262,7 @@ func TestEncryptedQueueDump(t *testing.T) {
 	t.Run("workspace key outside the queue and working directory", func(t *testing.T) {
 		workspace := t.TempDir()
 		t.Setenv(KeyEnv, "")
-		key, err := EnsureWorkspaceKey(workspace, "")
+		key, err := EnsureMailboxKey(workspace, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

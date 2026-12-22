@@ -28,9 +28,9 @@ MCP Relay bridges a VM-based MCP server to host commands and named MCP upstreams
 
 ### Configure and run
 
-The defaults use `queue.mbox_vm_path: "/workspace/.cache"` and `queue.mbox_host_path: 'C:\workspace\my-projects'`. The VM path must be inside the `/workspace` mount. The server looks for the corresponding mailbox in the host root and in its direct children, and writes each `app.out` next to its `app.log`. For one VM mounting several repositories together, set `mbox_host_path` to that shared parent and mount it as `/workspace`. [Shared default configuration](config/relay.default.yaml)
+The defaults use `queue.mbox_vm_path: "/workspace/.cache"` and `queue.mbox_host_path: 'C:\workspace\my-projects\.cache'`. Both paths identify the mailbox directory itself. Mount the host workspace `C:\workspace\my-projects` at `/workspace`. The server discovers the corresponding mailboxes in that workspace and its direct children, writes each `app.out` beside its `app.log`, and stores command output once under the active mailbox's `artifacts/` directory. `artifact.host_path` and `artifact.vm_path` refer to that same file. [Shared default configuration](config/relay.default.yaml)
 
-The host generates `.git/objects/k/relay.queue-key` under `mbox_host_path` on first use and reuses it on restart. The proxy reads the same file under `/workspace` and waits for the host to create it. A configured `queue.encrypt_key` takes precedence over `MCP_RELAY_QUEUE_KEY`; either skips key file creation and must match on both sides. Use an explicit shared key if the VM mounts only a child directory. When upgrading a queue that used another key or plaintext, stop both processes and archive the four queue files before starting a fresh queue.
+The host creates `.git/objects/k/relay.queue-key` inside `mbox_host_path`. On upgrade it reuses an existing key from the old workspace location. The proxy reads the key inside `mbox_vm_path`. A configured `queue.encrypt_key` takes precedence over `MCP_RELAY_QUEUE_KEY`; either skips key file creation and must match on both sides. Use an explicit shared key if the VM mounts only a child directory. When upgrading a queue that used another key or plaintext, stop both processes and archive the four queue files before starting a fresh queue.
 
 Run on the host from the source checkout.
 

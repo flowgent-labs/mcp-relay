@@ -26,23 +26,25 @@ func run(configPath string) error {
 	if err := relay.LoadConfig(configPath, relay.DefaultConfigPath, &cfg); err != nil {
 		return err
 	}
-	if err := relay.CheckDirectory(cfg.Queue.MboxHostPath); err != nil {
-		return fmt.Errorf("queue.mbox_host_path: %w", err)
-	}
-	if _, err := cfg.Queue.ProjectQueue(cfg.Queue.MboxHostPath); err != nil {
+	workspace, err := cfg.Queue.HostWorkspace()
+	if err != nil {
 		return err
+	}
+	shared, err := cfg.Queue.PrepareProjectQueue(workspace)
+	if err != nil {
+		return fmt.Errorf("queue.mbox_host_path: %w", err)
 	}
 	if _, err := newUpstreams(cfg.Server.Upstream); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	key, err := queue.EnsureWorkspaceKey(cfg.Queue.MboxHostPath, cfg.Queue.EncryptKey)
+	key, err := queue.EnsureMailboxKey(shared.Host, workspace, cfg.Queue.EncryptKey)
 	if err != nil {
 		return fmt.Errorf("initialize workspace queue key: %w", err)
 	}
 	cfg.Queue.EncryptKey = key
-	log.Printf("server scanning projects in %s", cfg.Queue.MboxHostPath)
+	log.Printf("server scanning projects in %s, host mailbox %s", workspace, shared.Host)
 	serveProjects(ctx, cfg)
 	return nil
 }

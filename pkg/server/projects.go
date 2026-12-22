@@ -47,7 +47,10 @@ func serveProjects(ctx context.Context, cfg relay.Config) {
 }
 
 func scanProjects(ctx context.Context, cfg relay.Config, workers map[string]projectWorker) error {
-	root := cfg.Queue.MboxHostPath
+	root, err := cfg.Queue.HostWorkspace()
+	if err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err

@@ -20,7 +20,7 @@ const (
 	DefaultArtifacts    = "artifacts"
 	DefaultConfigPath   = "relay.yaml"
 	defaultMboxVMPath   = VMProjectRoot + "/.cache"
-	defaultMboxHostPath = `C:\workspace\my-projects`
+	defaultMboxHostPath = `C:\workspace\my-projects\.cache`
 	defaultPollInterval = Duration(500 * time.Millisecond)
 )
 
