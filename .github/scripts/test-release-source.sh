@@ -51,7 +51,7 @@ CI_RUNS='{"workflow_runs":[]}' bash "$scripts/release-source.sh"
 assert_outputs "source_sha=$RELEASE_SHA"
 
 : > "$GITHUB_OUTPUT"
-if CI_STATUS=1 bash "$scripts/release-source.sh"; then
+if CI_STATUS=1 bash "$scripts/release-source.sh" >/dev/null 2>&1; then
   echo "Release source selection accepted a failed CI API lookup." >&2
   exit 1
 fi
@@ -64,12 +64,14 @@ CI_STATUS=1 bash "$scripts/release-source.sh"
 assert_outputs "source_sha=$RELEASE_SHA"
 
 : > "$GITHUB_OUTPUT"
-if HEAD_SHA="$RELEASE_SHA" bash "$scripts/release-source.sh"; then
+if HEAD_SHA="$RELEASE_SHA" bash "$scripts/release-source.sh" >"$work/expected-error" 2>&1; then
   echo "Release source selection accepted the wrong PR head." >&2
   exit 1
 fi
-if RELEASE_SHA="$HEAD_SHA" bash "$scripts/release-source.sh"; then
+grep -Fq "::error::Fetched head of PR #$PR does not match" "$work/expected-error"
+if RELEASE_SHA="$HEAD_SHA" bash "$scripts/release-source.sh" >"$work/expected-error" 2>&1; then
   echo "Release source selection accepted the wrong merge commit." >&2
   exit 1
 fi
+grep -Fq "::error::Checked-out commit does not match the merge commit" "$work/expected-error"
 test ! -s "$GITHUB_OUTPUT"
