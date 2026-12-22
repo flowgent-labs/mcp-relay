@@ -21,12 +21,12 @@ type executionLog struct {
 	processStarted bool
 }
 
-func (e *executionLog) logInvocation(ctx context.Context, cmd *exec.Cmd, args []string) {
+func (e *executionLog) logInvocation(ctx context.Context, cmd *exec.Cmd, args []string, stagingPath string) {
 	if args == nil {
 		args = []string{}
 	}
 	e.invocation = e.logger.With("args", args, "executable", cmd.Path, "argv", cmd.Args, "working_dir", cmd.Dir)
-	e.invocation.InfoContext(ctx, "command executing")
+	e.invocation.InfoContext(ctx, "command executing", "artifact_temp_path", stagingPath)
 }
 
 func (e executionLog) finish(ctx context.Context, failure *relay.RPCError, stdout, stderr *bytes.Buffer) {
@@ -43,7 +43,7 @@ func (e executionLog) finish(ctx context.Context, failure *relay.RPCError, stdou
 		"stderr_capture_truncated", e.stderr.truncated,
 	}
 	if e.artifact != nil {
-		fields = append(fields, "artifact_path", e.artifact.HostPath,
+		fields = append(fields, "artifact_path", e.artifact.HostPath, "artifact_vm_path", e.artifact.VMPath,
 			"artifact_bytes", e.artifact.SizeBytes, "artifact_truncated", e.artifact.Truncated)
 	}
 	if failure != nil {

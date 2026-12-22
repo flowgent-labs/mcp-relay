@@ -38,7 +38,7 @@ func newServer(cfg relay.Config, projectDir string, shared relay.SharedRoot) (*s
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.Logging.Level})).
 		With("project", filepath.Base(projectDir))
-	commands, err := command.NewRunner(shared, cfg.Queue.MboxHostPath, projectDir, cfg.Server.Command, logger)
+	commands, err := command.NewRunner(shared, projectDir, cfg.Server.Command, logger)
 	if err != nil {
 		return nil, err
 	}

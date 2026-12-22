@@ -16,22 +16,19 @@ func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
 	t.Setenv(queue.KeyEnv, "")
 	root := t.TempDir()
 	cfg := relay.Config{Queue: relay.QueueConfig{
-		MboxHostPath: root, MboxVMPath: "/workspace/.cache",
+		MboxHostPath: filepath.Join(root, ".cache"), MboxVMPath: "/workspace/.cache",
 		PollInterval: relay.Duration(10 * time.Millisecond),
 	}}
-	key, err := queue.EnsureWorkspaceKey(root, "")
+	shared, err := cfg.Queue.PrepareProjectQueue(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := queue.EnsureMailboxKey(shared.Host, root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Queue.EncryptKey = key
-	shared, err := cfg.Queue.ProjectQueue(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(shared.Host, 0700); err != nil {
-		t.Fatal(err)
-	}
-	clientKey, err := queue.WaitForWorkspaceKey(t.Context(), root, "", 10*time.Millisecond)
+	clientKey, err := queue.WaitForMailboxKey(t.Context(), shared.Host, "", 10*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,10 +85,10 @@ func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
 
 func TestScanProjectsDiscoversDirectChildren(t *testing.T) {
 	t.Setenv(queue.KeyEnv, "")
+	root := t.TempDir()
 	cfg := relay.Config{Queue: relay.QueueConfig{
-		MboxHostPath: t.TempDir(), MboxVMPath: "/workspace/.cache", PollInterval: relay.Duration(10 * time.Millisecond),
+		MboxHostPath: filepath.Join(root, ".cache"), MboxVMPath: "/workspace/.cache", PollInterval: relay.Duration(10 * time.Millisecond),
 	}}
-	root := cfg.Queue.MboxHostPath
 	workers := make(map[string]projectWorker)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {

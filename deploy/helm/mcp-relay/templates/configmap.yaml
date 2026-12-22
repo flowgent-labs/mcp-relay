@@ -1,5 +1,7 @@
+{{- $vmPath := default "/workspace/.cache" (get (default dict .Values.relayConfig.queue) "mbox_vm_path") }}
+{{- $relative := trimPrefix "/workspace/" $vmPath }}
 {{- $config := mergeOverwrite (deepCopy .Values.relayConfig) (dict
-    "queue" (dict "mbox_host_path" (printf "/projects/%s" .Values.project))
+    "queue" (dict "mbox_host_path" (printf "/projects/%s/%s" .Values.project $relative))
     "proxy" (dict "listen" (printf "0.0.0.0:%d" (int .Values.service.port)))) }}
 apiVersion: v1
 kind: ConfigMap

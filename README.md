@@ -28,9 +28,9 @@ MCP Relay bridges a VM-based MCP server to host commands and named MCP upstreams
 
 ### Configure and run
 
-The defaults use `queue.mbox_vm_path: "/workspace/.cache"` and `queue.mbox_host_path: 'C:\workspace\my-projects'`. The VM path must be inside the `/workspace` mount. The server looks for the corresponding mailbox in the host root and in its direct children, and writes each `app.out` next to its `app.log`. For one VM mounting several repositories together, set `mbox_host_path` to that shared parent and mount it as `/workspace`. [Shared default configuration](config/relay.default.yaml)
+The defaults use `queue.mbox_vm_path: "/workspace/.cache"` and `queue.mbox_host_path: 'C:\workspace\my-projects\.cache'`. Both paths identify the mailbox directory itself. Mount the host workspace `C:\workspace\my-projects` at `/workspace`. The server discovers the corresponding mailboxes in that workspace and its direct children, writes each `app.out` beside its `app.log`, and stores command output once under the active mailbox's `artifacts/` directory. `artifact.host_path` and `artifact.vm_path` refer to that same file. [Shared default configuration](config/relay.default.yaml)
 
-The host generates `.git/objects/k/relay.queue-key` under `mbox_host_path` on first use and reuses it on restart. The proxy reads the same file under `/workspace` and waits for the host to create it. A configured `queue.encrypt_key` takes precedence over `MCP_RELAY_QUEUE_KEY`; either skips key file creation and must match on both sides. Use an explicit shared key if the VM mounts only a child directory. When upgrading a queue that used another key or plaintext, stop both processes and archive the four queue files before starting a fresh queue.
+The host creates `.git/objects/k/relay.queue-key` inside `mbox_host_path`. On upgrade it reuses an existing key from the old workspace location. The proxy reads the key inside `mbox_vm_path`. A configured `queue.encrypt_key` takes precedence over `MCP_RELAY_QUEUE_KEY`; either skips key file creation and must match on both sides. Use an explicit shared key if the VM mounts only a child directory. When upgrading a queue that used another key or plaintext, stop both processes and archive the four queue files before starting a fresh queue.
 
 Run on the host from the source checkout.
 
@@ -52,6 +52,10 @@ Use `server.command.permissions` to configure Claude Code-style rules such as `B
 
 The matcher supports `Read` and `WebFetch` rules for structured inputs. Relay checks explicit file operands of recognized readers against `Read` rules. Programs control their own filesystem and network access, and upstream MCP routing uses its configured endpoint.
 
+For binary command downloads, use `output: {"mode":"file","stream":"stdout"}` in the command request. Relay keeps stderr separate and discards the artifact if the command fails or exceeds the byte limit. Successful artifact metadata includes `stream: "stdout"`; without this option, artifacts still contain both streams.
+
+Command requests can carry `stdin_base64` as single-line standard Base64, up to 64 KiB decoded. Relay validates and decodes it directly to the process's stdin without shell expansion or adding it to argv. Command authorization and the executing account's permissions still apply.
+
 `permissions.prefix_envs` allows request variables such as `KUBE_LOG_LEVEL` by default. A name ending in `_` or `*` matches a prefix. Other entries match a single name. Set `MCP_RELAY_COMMAND_ENV_<NAME>` on the host to pin an allowed variable to a value. Relay expands `$NAME` and `${NAME}` only in environment values using host exports and the execution account's `HOME`.
 
 ```sh
@@ -68,21 +72,23 @@ Start the Windows server from PowerShell, Command Prompt, or Git Bash. The reque
 
 New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade both Relay binaries together. The updated Relay can read existing AES-GCM records alongside new records in the same queue.
 
-Run this standalone script from the mailbox workspace root with Git Bash on Windows or Bash on Linux and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
+Run this standalone script with Bash and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
 
 ```sh
-bash pkg/queue/debug/openssl-dump.sh .cache/app.log
+bash /path/to/mcp-relay/pkg/queue/debug/queue-dump.sh /path/to/workspace/.cache/app.log
 ```
 
-The script resolves the key from its second argument, `MCP_RELAY_QUEUE_KEY`, or `.git/objects/k/relay.queue-key` in the current workspace, in that order. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
+The script first uses its second argument or `MCP_RELAY_QUEUE_KEY`. It then searches the queue's directory and its ancestors for `.git/objects/k/relay.queue-key`, with the current workspace as a fallback for copied logs. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
 
-### Test
+### Build and test
 
 ```sh
-go test -race ./... ./pkg/proxy/... ./pkg/server/...
-go vet ./... ./pkg/proxy/... ./pkg/server/...
-helm lint deploy/helm/mcp-relay
+make build
+make test-ut
+make build-image && make test-it
 ```
+
+`make build` writes both binaries to `bin/<os>-<arch>/`. Use `make build-all` for Linux, macOS, and Windows builds. The integration target requires Docker, Bash, curl, and jq. Use `PROXY_IMAGE` and `SERVER_IMAGE` to test images already loaded locally.
 
 ## Deployment
 

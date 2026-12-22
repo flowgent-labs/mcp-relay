@@ -41,7 +41,7 @@ func validateArgs(args []string, policy relay.CommandPolicy) error {
 	}
 	afterDelimiter := false
 	for index, arg := range args {
-		if !strings.HasPrefix(arg, "-") {
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
 			continue
 		}
 		if afterDelimiter {

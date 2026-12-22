@@ -21,9 +21,9 @@ import (
 )
 
 type artifactStore struct {
-	inbox *os.Root
-	vm    *os.Root
-	vmDir string
+	root    *os.Root
+	hostDir string
+	vmDir   string
 }
 
 type artifactFile struct {
@@ -42,12 +42,13 @@ type metadata struct {
 	LineCount      int64           `json:"line_count"`
 	SizeBytes      int64           `json:"size_bytes"`
 	Truncated      bool            `json:"truncated"`
+	Stream         string          `json:"stream,omitempty"`
 	NextCursor     *int64          `json:"next_cursor"`
 	FirstTimestamp json.RawMessage `json:"first_timestamp,omitempty"`
 	LastTimestamp  json.RawMessage `json:"last_timestamp,omitempty"`
 }
 
-func newArtifactStore(inboxDir string, shared relay.SharedRoot) (artifactStore, error) {
+func newArtifactStore(shared relay.SharedRoot) (artifactStore, error) {
 	if err := relay.CheckDirectory(shared.Host); err != nil {
 		return artifactStore{}, err
 	}
@@ -76,20 +77,19 @@ func newArtifactStore(inboxDir string, shared relay.SharedRoot) (artifactStore, 
 	if !info.IsDir() {
 		return artifactStore{}, errors.New("artifact root must be a real directory")
 	}
-	vm, err := parent.OpenRoot(dir)
+	root, err := parent.OpenRoot(dir)
 	if err != nil {
 		return artifactStore{}, err
 	}
-	inbox, err := os.OpenRoot(inboxDir)
-	if err != nil {
-		vm.Close()
-		return artifactStore{}, err
-	}
-	return artifactStore{inbox: inbox, vm: vm, vmDir: path.Join(shared.VM, shared.Artifacts)}, nil
+	return artifactStore{
+		root:    root,
+		hostDir: filepath.Join(shared.Host, dir),
+		vmDir:   path.Join(shared.VM, shared.Artifacts),
+	}, nil
 }
 
 func (s *artifactStore) close() error {
-	return errors.Join(s.vm.Close(), s.inbox.Close())
+	return s.root.Close()
 }
 
 func artifactExtension(name string) (string, bool) {
@@ -125,13 +125,14 @@ func validLocalPath(name string) bool {
 }
 
 func (s *artifactStore) create(id json.RawMessage, extension string, limit int64) (*artifactFile, error) {
-	temp := ".relay-output-" + rand.Text()
-	f, err := s.inbox.OpenFile(temp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	// The staging name is relative to the opened mailbox artifacts directory.
+	tempName := ".relay-output-" + rand.Text()
+	f, err := s.root.OpenFile(tempName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, err
 	}
 	return &artifactFile{
-		store: s, file: f, temp: temp, requestID: artifactRequestID(id), extension: extension,
+		store: s, file: f, temp: tempName, requestID: artifactRequestID(id), extension: extension,
 		output: limitedWriter{dst: f, remaining: limit},
 	}, nil
 }
@@ -147,7 +148,7 @@ func (a *artifactFile) discard() {
 		_ = a.file.Close()
 	}
 	if a.temp != "" {
-		_ = a.store.inbox.Remove(a.temp)
+		_ = a.store.root.Remove(a.temp)
 	}
 }
 
@@ -166,11 +167,6 @@ func (a *artifactFile) publish() (metadata, error) {
 	if err := a.file.Sync(); err != nil {
 		return metadata{}, err
 	}
-	vmTemp := ".relay-output-" + rand.Text()
-	if err := a.copyToVM(vmTemp, stat.Size()); err != nil {
-		return metadata{}, err
-	}
-	defer a.store.vm.Remove(vmTemp)
 	err = a.file.Close()
 	a.file = nil
 	if err != nil {
@@ -180,59 +176,23 @@ func (a *artifactFile) publish() (metadata, error) {
 	if err != nil {
 		return metadata{}, err
 	}
-	published := false
-	defer func() {
-		if !published {
-			_ = a.store.inbox.Remove(name)
-			_ = a.store.vm.Remove(name)
-		}
-	}()
-	if err := a.store.inbox.Rename(a.temp, name); err != nil {
-		return metadata{}, err
+	if err := a.store.root.Rename(a.temp, name); err != nil {
+		return metadata{}, errors.Join(err, a.store.root.Remove(name))
 	}
 	a.temp = ""
-	if err := a.store.vm.Rename(vmTemp, name); err != nil {
-		return metadata{}, err
-	}
-	published = true
-	stats.HostPath = filepath.Join(a.store.inbox.Name(), name)
+	stats.HostPath = filepath.Join(a.store.hostDir, name)
 	stats.VMPath = path.Join(a.store.vmDir, name)
 	return stats, nil
 }
 
-func (a *artifactFile) copyToVM(name string, size int64) error {
-	f, err := a.store.vm.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, io.NewSectionReader(a.file, 0, size))
-	if err == nil {
-		err = f.Sync()
-	}
-	if err := errors.Join(err, f.Close()); err != nil {
-		_ = a.store.vm.Remove(name)
-		return err
-	}
-	return nil
-}
-
-// Reserve both paths so concurrent projects can use the same request IDs.
+// Reserve the shared path before publishing, including when request IDs repeat.
 func (s *artifactStore) reserveName(requestID, extension string, now time.Time) (string, error) {
 	for attempt := range 1000 {
 		name := artifactName(requestID, extension, now.Add(time.Duration(attempt)*time.Millisecond), runtime.GOOS == "windows")
 		if !filepath.IsLocal(name) {
 			name = "_" + name
 		}
-		if err := reserveFile(s.inbox, name); err != nil {
-			if errors.Is(err, fs.ErrExist) {
-				continue
-			}
-			return "", err
-		}
-		if err := reserveFile(s.vm, name); err != nil {
-			if cleanupErr := s.inbox.Remove(name); cleanupErr != nil {
-				return "", errors.Join(err, cleanupErr)
-			}
+		if err := reserveFile(s.root, name); err != nil {
 			if errors.Is(err, fs.ErrExist) {
 				continue
 			}

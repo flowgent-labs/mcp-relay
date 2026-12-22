@@ -26,12 +26,13 @@ func configuredWorkspaceKey(configured string) string {
 	return os.Getenv(KeyEnv)
 }
 
-// EnsureWorkspaceKey resolves the host key, generating it only on first use.
-func EnsureWorkspaceKey(workspace, configured string) (string, error) {
+// EnsureMailboxKey resolves the host key, generating it only on first use.
+// An existing workspace key is copied into the mailbox during an upgrade.
+func EnsureMailboxKey(mailbox, previousWorkspace, configured string) (string, error) {
 	if key := configuredWorkspaceKey(configured); key != "" {
 		return key, nil
 	}
-	dir, err := openWorkspaceKeyDir(workspace, true)
+	dir, err := openWorkspaceKeyDir(mailbox, true)
 	if err != nil {
 		return "", err
 	}
@@ -40,11 +41,17 @@ func EnsureWorkspaceKey(workspace, configured string) (string, error) {
 	if !errors.Is(err, os.ErrNotExist) {
 		return key, err
 	}
+	key, err = readPreviousKey(previousWorkspace)
+	if err != nil {
+		return "", err
+	}
+	if key == "" {
+		data := make([]byte, 32)
+		rand.Read(data)
+		key = hex.EncodeToString(data)
+	}
 
 	// Publish a complete key without replacing one created by another host process.
-	data := make([]byte, 32)
-	rand.Read(data)
-	key = hex.EncodeToString(data)
 	temp := ".relay.queue-key." + rand.Text()
 	file, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -66,15 +73,15 @@ func EnsureWorkspaceKey(workspace, configured string) (string, error) {
 	return key, nil
 }
 
-// WaitForWorkspaceKey reads the host-created key from the VM mount.
-func WaitForWorkspaceKey(ctx context.Context, workspace, configured string, interval time.Duration) (string, error) {
+// WaitForMailboxKey reads the host-created key from the mounted mailbox.
+func WaitForMailboxKey(ctx context.Context, mailbox, configured string, interval time.Duration) (string, error) {
 	if key := configuredWorkspaceKey(configured); key != "" {
 		return key, nil
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		dir, err := openWorkspaceKeyDir(workspace, false)
+		dir, err := openWorkspaceKeyDir(mailbox, false)
 		if err == nil {
 			key, readErr := readWorkspaceKey(dir)
 			dir.Close()
@@ -89,10 +96,37 @@ func WaitForWorkspaceKey(ctx context.Context, workspace, configured string, inte
 		select {
 		case <-ctx.Done():
 			return "", fmt.Errorf("waiting for the host to create %s: %w",
-				filepath.Join(workspace, workspaceKeyDir, workspaceKeyName), ctx.Err())
+				filepath.Join(mailbox, workspaceKeyDir, workspaceKeyName), ctx.Err())
 		case <-ticker.C:
 		}
 	}
+}
+
+func readPreviousKey(workspace string) (string, error) {
+	if workspace == "" {
+		return "", nil
+	}
+	// A Git worktree may use a .git pointer file, which held no old Relay key.
+	info, err := os.Lstat(filepath.Join(workspace, ".git"))
+	if errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	dir, err := openWorkspaceKeyDir(workspace, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	key, err := readWorkspaceKey(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return key, err
 }
 
 func openWorkspaceKeyDir(workspace string, create bool) (*os.Root, error) {

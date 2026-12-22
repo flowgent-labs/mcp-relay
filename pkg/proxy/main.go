@@ -27,21 +27,14 @@ func run(configPath string) error {
 	if err := relay.LoadConfig(configPath, relay.DefaultConfigPath, &cfg); err != nil {
 		return err
 	}
-	projectDir, err := relay.ProjectDirectoryOnVM()
+	shared, err := cfg.Queue.PrepareProjectQueue(relay.VMProjectRoot)
 	if err != nil {
-		return err
-	}
-	shared, err := cfg.Queue.ProjectQueue(projectDir)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(shared.Host, 0700); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	keyCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Proxy.Timeout))
-	key, err := queue.WaitForWorkspaceKey(keyCtx, projectDir, cfg.Queue.EncryptKey, time.Duration(cfg.Proxy.PollInterval))
+	key, err := queue.WaitForMailboxKey(keyCtx, shared.Host, cfg.Queue.EncryptKey, time.Duration(cfg.Proxy.PollInterval))
 	cancel()
 	if err != nil {
 		return err

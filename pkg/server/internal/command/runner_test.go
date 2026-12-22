@@ -3,9 +3,11 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -283,6 +285,10 @@ func TestCommandIdentifierFlags(t *testing.T) {
 		{"kubectl", []string{"-n", "--container=api", "get", "pods"}, false},
 		{"gcloud", []string{"logging", "read", "--project=my-proj", "--", "severity>=ERROR"}, true},
 		{"gcloud", []string{"logging", "read", "--project", "123456789012", "--", "severity>=ERROR"}, true},
+		{"gcloud", []string{"alpha", "bq", "query", "--project=my-proj", "--location=europe-west2", "--format=json", "--quiet", "--no-use-legacy-sql", "--", "SELECT 1"}, true},
+		{"gcloud", []string{"storage", "cat", "--range=0-65536", "--", "gs://my-bucket/manifest.json"}, true},
+		{"gcloud", []string{"storage", "cp", "--quiet", "--verbosity=error", "--", "gs://my-bucket/job.jar", "-"}, true},
+		{"gcloud", []string{"storage", "cp", "--", "gs://my-bucket/job.jar", "-x"}, false},
 		{"gcloud", []string{"logging", "read", "--project=some/project"}, false},
 	} {
 		if err := validateArgs(test.args, relay.DefaultCommandPolicy(test.command)); (err == nil) != test.valid {
@@ -302,14 +308,17 @@ func TestCommandLogs(t *testing.T) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
 	var first, last map[string]any
-	var invocation loggedInvocation
+	var invocation struct {
+		loggedInvocation
+		StagingPath string `json:"artifact_temp_path"`
+	}
 	if err := decoder.Decode(&first); err != nil {
 		t.Fatal(err)
 	}
 	if err := decoder.Decode(&invocation); err != nil {
 		t.Fatal(err)
 	}
-	checkLoggedInvocation(t, request, invocation)
+	checkLoggedInvocation(t, request, invocation.loggedInvocation)
 	if err := decoder.Decode(&last); err != nil {
 		t.Fatal(err)
 	}
@@ -322,6 +331,13 @@ func TestCommandLogs(t *testing.T) {
 	if bytes.Contains(logs.Bytes(), []byte(`"stderr":`)) || bytes.Contains(logs.Bytes(), []byte(`"stdout":`)) ||
 		bytes.Contains(logs.Bytes(), []byte("before exit")) {
 		t.Fatal("INFO logs included process output")
+	}
+	hostPath, _ := last["artifact_path"].(string)
+	if filepath.Dir(invocation.StagingPath) != r.artifacts.hostDir ||
+		!strings.HasPrefix(filepath.Base(invocation.StagingPath), ".relay-output-") ||
+		filepath.Dir(hostPath) != r.artifacts.hostDir ||
+		last["artifact_vm_path"] != r.artifacts.vmDir+"/"+filepath.Base(hostPath) {
+		t.Fatalf("unexpected artifact paths in command logs: %s", logs.Bytes())
 	}
 }
 
@@ -484,17 +500,14 @@ func readArtifact(t *testing.T, r *Runner, shared string, stats *metadata) strin
 		t.Fatal("command did not return an artifact")
 	}
 	name := filepath.Base(stats.HostPath)
-	if filepath.Dir(stats.HostPath) != r.artifacts.inbox.Name() || !strings.HasPrefix(name, "cmd-test_") ||
+	if r.artifacts.hostDir != filepath.Join(shared, "artifacts") ||
+		filepath.Dir(stats.HostPath) != r.artifacts.hostDir || !strings.HasPrefix(name, "cmd-test_") ||
 		stats.VMPath != "/vm/shared/artifacts/"+name {
 		t.Fatalf("incorrect artifact paths: %+v", stats)
 	}
 	host, err := os.ReadFile(stats.HostPath)
 	if err != nil {
 		t.Fatal(err)
-	}
-	vm, err := os.ReadFile(filepath.Join(shared, "artifacts", name))
-	if err != nil || !bytes.Equal(vm, host) {
-		t.Fatalf("VM copy does not match: %v", err)
 	}
 	return string(host)
 }
@@ -517,6 +530,67 @@ func TestFileOutputFailures(t *testing.T) {
 	result, rpcErr = r.Execute(context.Background(), commandParams(t, "helper", "jsonl", output))
 	if result != nil || rpcErr == nil || rpcErr.Code != -32602 {
 		t.Fatalf("accepted invalid extension: %+v, %+v", result, rpcErr)
+	}
+}
+
+func TestCommandStdinBase64(t *testing.T) {
+	const stdin = "kind: FlinkDeployment\nmetadata:\n  name: job\n"
+	runner, _ := testRunner(t, 0)
+	request := commandParams(t, "helper", "stdin", nil)
+	var payload params
+	if err := json.Unmarshal(request.Params, &payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, encoded := range []string{
+		base64.StdEncoding.EncodeToString([]byte(stdin)),
+		"ZA==\n",
+		"A===",
+		base64.StdEncoding.EncodeToString(make([]byte, (64<<10)+1)),
+	} {
+		payload.StdinBase64 = encoded
+		request.Params, _ = json.Marshal(payload)
+		result, rpcErr := runner.Execute(t.Context(), request)
+		if encoded == base64.StdEncoding.EncodeToString([]byte(stdin)) {
+			if got, ok := result.(inlineResult); !ok || rpcErr != nil || got.Stdout != stdin {
+				t.Fatalf("stdin result: %+v, %v", result, rpcErr)
+			}
+		} else if result != nil || rpcErr == nil || rpcErr.Code != -32602 {
+			t.Fatalf("invalid stdin reached execution: %+v, %v", result, rpcErr)
+		}
+	}
+}
+
+func TestStdoutOnlyFileOutput(t *testing.T) {
+	for _, test := range []struct {
+		name, mode, reason string
+		limit              int64
+	}{
+		{name: "byte exact", mode: "binary"},
+		{name: "too large", mode: "binary", limit: 2, reason: "artifact_too_large"},
+		{name: "failed", mode: "exit", reason: "execution_failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runner, root := testRunner(t, 0)
+			request := commandParams(t, "helper", test.mode, map[string]any{
+				"mode": "file", "stream": "stdout", "max_bytes": test.limit,
+			})
+			result, rpcErr := runner.Execute(t.Context(), request)
+			if test.reason != "" {
+				expectCommandError(t, result, rpcErr, test.reason)
+				entries, err := os.ReadDir(filepath.Join(root, "artifacts"))
+				if err != nil || len(entries) != 0 {
+					t.Fatalf("failed command published an artifact: %v, %v", entries, err)
+				}
+				return
+			}
+			got, ok := result.(fileResult)
+			if !ok || rpcErr != nil || got.Artifact.Stream != "stdout" || got.Stderr != "progress" {
+				t.Fatalf("stdout-only result: %+v, %v", result, rpcErr)
+			}
+			if data := readArtifact(t, runner, root, &got.Artifact); data != "\x00\xff\n" {
+				t.Fatalf("artifact contains unexpected bytes: %q", data)
+			}
+		})
 	}
 }
 
@@ -564,6 +638,50 @@ func TestArtifactNameReservationKeepsExistingFile(t *testing.T) {
 	}
 }
 
+func TestArtifactStagingAndPublicationStayInMailbox(t *testing.T) {
+	runner, mailbox := testRunner(t, 0)
+	artifact, err := runner.artifacts.create(json.RawMessage(`"cmd-test"`), ".log", 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer artifact.discard()
+	dir := filepath.Join(mailbox, "artifacts")
+	staging := filepath.Join(dir, artifact.temp)
+	if info, err := os.Stat(staging); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("staging output was not in the mailbox: %v", err)
+	}
+	staged, err := artifact.file.Stat()
+	if err != nil {
+		t.Fatalf("could not identify the open staging file: %v", err)
+	}
+	t.Logf("Staging file: %s", staging)
+	if _, err := artifact.Write([]byte("mailbox output\n")); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := artifact.publish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readArtifact(t, runner, mailbox, &stats); got != "mailbox output\n" {
+		t.Fatalf("artifact contents = %q", got)
+	}
+	published, err := os.Stat(stats.HostPath)
+	if err != nil || !os.SameFile(staged, published) {
+		t.Fatalf("publication did not rename the original staging file: %v", err)
+	}
+	t.Logf("Published artifact: host=%s vm=%s", stats.HostPath, stats.VMPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(stats.HostPath) {
+		t.Fatalf("expected only the published file in the mailbox: %v, %v", entries, err)
+	}
+	for _, workspace := range []string{runner.projectDir, filepath.Dir(runner.projectDir)} {
+		entries, err := os.ReadDir(workspace)
+		if err != nil || len(entries) != 1 || !entries[0].IsDir() {
+			t.Fatalf("unexpected output in %s: %v, %v", workspace, entries, err)
+		}
+	}
+}
+
 func testRunner(t *testing.T, timeout time.Duration) (*Runner, string) {
 	t.Helper()
 	inbox := t.TempDir()
@@ -577,7 +695,7 @@ func testRunner(t *testing.T, timeout time.Duration) (*Runner, string) {
 		t.Fatal(err)
 	}
 	missing := missingExecutable(root)
-	runner, err := NewRunner(relay.SharedRoot{Host: root, VM: "/vm/shared"}, inbox, project, Config{
+	runner, err := NewRunner(relay.SharedRoot{Host: root, VM: "/vm/shared"}, project, Config{
 		Timeout:     relay.Duration(timeout),
 		Permissions: permission.Config{Allow: []string{testExecutableRule(exe), testExecutableRule(missing)}},
 		AllowedFlags: map[string][]string{
@@ -668,11 +786,18 @@ func TestCommandHelper(t *testing.T) {
 			fmt.Print(strings.Repeat("x", inlineLimit+100))
 		case "jsonl":
 			fmt.Print(artifactOutput)
+		case "binary":
+			fmt.Print("\x00\xff\n")
+			fmt.Fprint(os.Stderr, "progress")
 		case "empty-json":
 			fmt.Println("[]")
 			fmt.Fprint(os.Stderr, "warning")
 		case "args":
 			if err := json.NewEncoder(os.Stdout).Encode(args[1:]); err != nil {
+				os.Exit(2)
+			}
+		case "stdin":
+			if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
 				os.Exit(2)
 			}
 		case "project":

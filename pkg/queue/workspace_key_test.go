@@ -21,11 +21,11 @@ func TestWorkspaceKeyOverrideSkipsFile(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv(KeyEnv, test.env)
 			root := t.TempDir()
-			host, err := EnsureWorkspaceKey(root, test.config)
+			host, err := EnsureMailboxKey(root, "", test.config)
 			if err != nil || host != test.want {
 				t.Fatalf("host did not use the override: %v", err)
 			}
-			proxy, err := WaitForWorkspaceKey(t.Context(), root, test.config, time.Millisecond)
+			proxy, err := WaitForMailboxKey(t.Context(), root, test.config, time.Millisecond)
 			if err != nil || proxy != host {
 				t.Fatalf("proxy did not use the same override: %v", err)
 			}
@@ -47,7 +47,7 @@ func TestWorkspaceKeyConcurrentCreationAndReuse(t *testing.T) {
 	results := make(chan outcome, hostCount)
 	for range hostCount {
 		go func() {
-			key, err := EnsureWorkspaceKey(root, "")
+			key, err := EnsureMailboxKey(root, "", "")
 			results <- outcome{key, err}
 		}()
 	}
@@ -74,12 +74,12 @@ func TestWorkspaceKeyConcurrentCreationAndReuse(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".git", "HEAD")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("key generation changed the directory into a Git repository: %v", err)
 	}
-	if key, err := EnsureWorkspaceKey(root, ""); err != nil || key != first {
+	if key, err := EnsureMailboxKey(root, "", ""); err != nil || key != first {
 		t.Fatalf("host restart did not reuse the stored key: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if key, err := WaitForWorkspaceKey(ctx, root, "", time.Millisecond); err != nil || key != first {
+	if key, err := WaitForMailboxKey(ctx, root, "", time.Millisecond); err != nil || key != first {
 		t.Fatalf("proxy did not load the host key: %v", err)
 	}
 }
@@ -89,7 +89,7 @@ func TestWorkspaceKeyProxyWaitsForHost(t *testing.T) {
 	root := t.TempDir()
 	missing, cancel := context.WithTimeout(t.Context(), 15*time.Millisecond)
 	defer cancel()
-	if _, err := WaitForWorkspaceKey(missing, root, "", time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := WaitForMailboxKey(missing, root, "", time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected a missing key to time out: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".git")); !errors.Is(err, os.ErrNotExist) {
@@ -101,10 +101,10 @@ func TestWorkspaceKeyProxyWaitsForHost(t *testing.T) {
 	server := make(chan error, 1)
 	go func() {
 		time.Sleep(25 * time.Millisecond)
-		_, err := EnsureWorkspaceKey(root, "")
+		_, err := EnsureMailboxKey(root, "", "")
 		server <- err
 	}()
-	key, err := WaitForWorkspaceKey(ctx, root, "", 5*time.Millisecond)
+	key, err := WaitForMailboxKey(ctx, root, "", 5*time.Millisecond)
 	if serverErr := <-server; serverErr != nil {
 		t.Fatal(serverErr)
 	}
@@ -125,14 +125,38 @@ func TestWorkspaceKeyRejectsInvalidExistingFile(t *testing.T) {
 		if err := os.WriteFile(filename, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := EnsureWorkspaceKey(root, ""); err == nil {
+		if _, err := EnsureMailboxKey(root, "", ""); err == nil {
 			t.Fatal("host accepted an invalid key file")
 		}
-		if _, err := WaitForWorkspaceKey(t.Context(), root, "", time.Millisecond); err == nil {
+		if _, err := WaitForMailboxKey(t.Context(), root, "", time.Millisecond); err == nil {
 			t.Fatal("proxy accepted an invalid key file")
 		}
 		if read, err := os.ReadFile(filename); err != nil || string(read) != data {
 			t.Fatalf("host replaced the invalid key file: %v", err)
 		}
+	}
+}
+
+func TestWorkspaceKeyMovesIntoMailboxWithoutChangingValue(t *testing.T) {
+	t.Setenv(KeyEnv, "")
+	workspace := t.TempDir()
+	previous, err := EnsureMailboxKey(workspace, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox := filepath.Join(workspace, ".cache")
+	if err := os.Mkdir(mailbox, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key, err := EnsureMailboxKey(mailbox, workspace, "")
+	if err != nil || key != previous {
+		t.Fatalf("host did not reuse the previous workspace key: %v", err)
+	}
+	key, err = WaitForMailboxKey(t.Context(), mailbox, "", time.Millisecond)
+	if err != nil || key != previous {
+		t.Fatalf("proxy did not read the mailbox copy of the key: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, workspaceKeyDir, workspaceKeyName)); err != nil || string(data) != previous+"\n" {
+		t.Fatalf("previous workspace key changed: %v", err)
 	}
 }

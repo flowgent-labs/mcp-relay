@@ -189,7 +189,7 @@ func TestEncryptedQueueReadsLegacyAndCurrentRecords(t *testing.T) {
 	}
 }
 
-func TestEncryptedQueueOpenSSLDump(t *testing.T) {
+func TestEncryptedQueueDump(t *testing.T) {
 	if version, err := exec.Command("openssl", "version").Output(); err != nil || !bytes.HasPrefix(version, []byte("OpenSSL 3.")) {
 		t.Skip("OpenSSL 3 CLI is required")
 	}
@@ -197,7 +197,7 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 	if err != nil {
 		t.Skip("Bash is required")
 	}
-	script, err := filepath.Abs("debug/openssl-dump.sh")
+	script, err := filepath.Abs("debug/queue-dump.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,14 +259,18 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 		t.Fatalf("dump renamed queue: %q, %v", output, err)
 	}
 
-	t.Run("workspace key file", func(t *testing.T) {
-		project := t.TempDir()
+	t.Run("workspace key outside the queue and working directory", func(t *testing.T) {
+		workspace := t.TempDir()
 		t.Setenv(KeyEnv, "")
-		key, err := EnsureWorkspaceKey(project, "")
+		key, err := EnsureMailboxKey(workspace, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		logs, err := OpenProject(project, key)
+		mailbox := filepath.Join(workspace, "child project", ".cache")
+		if err := os.MkdirAll(mailbox, 0700); err != nil {
+			t.Fatal(err)
+		}
+		logs, err := OpenProject(mailbox, key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +278,7 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := dump(logs.Requests.dataPath)
-		cmd.Dir = project
+		cmd.Dir = t.TempDir()
 		if output, err := cmd.CombinedOutput(); err != nil || !bytes.Equal(output, want) {
 			t.Fatalf("dump with workspace key file: %q, %v", output, err)
 		}

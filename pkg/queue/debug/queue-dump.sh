@@ -8,18 +8,43 @@ if [[ $# -lt 1 || $# -gt 3 ]]; then
 fi
 
 file=$1
+case "$OSTYPE" in
+  msys*|cygwin*) file=${file//\\//} ;;
+esac
 direction=${3:-${file##*/}}
 case "$direction" in
   app.log|app.out) ;;
   *) printf 'Queue type must be app.log or app.out.\n' >&2; exit 2 ;;
 esac
 
+find_workspace_key() {
+  local dir=. candidate
+  if [[ "$file" == */* ]]; then
+    dir=${file%/*}
+    dir=${dir:-/}
+  fi
+  dir=$(CDPATH= cd -P -- "$dir" && pwd -P) || return
+  while :; do
+    candidate="${dir%/}/.git/objects/k/relay.queue-key"
+    if [[ -f "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+    [[ "$dir" == / ]] && return 1
+    dir=${dir%/*}
+    dir=${dir:-/}
+  done
+}
+
 export -n key password parameters mac_key inner_pad outer_pad
 key=${2:-${MCP_RELAY_QUEUE_KEY:-}}
 unset MCP_RELAY_QUEUE_KEY
-if [[ -z "$key" && -f .git/objects/k/relay.queue-key ]]; then
-  key=$(<.git/objects/k/relay.queue-key)
-  key=${key%$'\r'}
+if [[ -z "$key" ]]; then
+  key_file=$(find_workspace_key) || key_file=.git/objects/k/relay.queue-key
+  if [[ -f "$key_file" ]]; then
+    key=$(<"$key_file")
+    key=${key%$'\r'}
+  fi
 fi
 if [[ -z "$key" ]]; then
   printf 'Queue key: ' >&2

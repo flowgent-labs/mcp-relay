@@ -1,9 +1,34 @@
 package relay
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestHostMailboxIsUsedAsConfigured(t *testing.T) {
+	workspace := t.TempDir()
+	mailbox := filepath.Join(workspace, ".relay", "queue")
+	cfg := QueueConfig{MboxVMPath: "/workspace/.relay/queue", MboxHostPath: mailbox}
+	root, err := cfg.HostWorkspace()
+	if err != nil || root != workspace {
+		t.Fatalf("workspace = %q, %v", root, err)
+	}
+	shared, err := cfg.PrepareProjectQueue(root)
+	if err != nil || shared.Host != mailbox || shared.VM != cfg.MboxVMPath {
+		t.Fatalf("mailbox = %+v, %v", shared, err)
+	}
+	if info, err := os.Stat(mailbox); err != nil || !info.IsDir() {
+		t.Fatalf("expected mailbox to be created: %v", err)
+	}
+
+	for _, unexpected := range []string{".relay/queue", workspace} {
+		cfg.MboxHostPath = unexpected
+		if _, err := cfg.HostWorkspace(); err == nil {
+			t.Errorf("accepted an invalid host mailbox %q", unexpected)
+		}
+	}
+}
 
 func TestProjectQueuePaths(t *testing.T) {
 	parent := t.TempDir()
