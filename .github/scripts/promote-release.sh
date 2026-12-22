@@ -5,15 +5,17 @@ manifest=tested/source.json
 registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
 image_prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
 chart_name=mcp-relay-charts
-dirty_tag="dirty-pr${PR}-${HEAD_SHA:0:12}-r${CI_RUN_ID}-a${CI_ATTEMPT}"
+dirty_tag="dirty-pr${PR}-${SOURCE_SHA:0:12}-r${CI_RUN_ID}-a${CI_ATTEMPT}"
 base_version=$(awk '/^version:/ {print $2; exit}' deploy/helm/mcp-relay/Chart.yaml)
-dirty_version="${base_version}-dirty.pr${PR}.g${HEAD_SHA:0:12}.r${CI_RUN_ID}.a${CI_ATTEMPT}"
+dirty_version="${base_version}-dirty.pr${PR}.g${SOURCE_SHA:0:12}.r${CI_RUN_ID}.a${CI_ATTEMPT}"
 asset="${chart_name}-${VERSION}.tgz"
 
 test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
-jq -e --arg sha "$HEAD_SHA" --argjson pr "$PR" --argjson run "$CI_RUN_ID" \
+[[ "$SOURCE_SHA" == "$HEAD_SHA" || "$SOURCE_SHA" == "$RELEASE_SHA" ]]
+jq -e --arg head "$HEAD_SHA" --arg source "$SOURCE_SHA" --argjson pr "$PR" --argjson run "$CI_RUN_ID" \
   --argjson attempt "$CI_ATTEMPT" --arg tag "$dirty_tag" --arg chart "$dirty_version" '
-    .head_sha == $sha and .pr == $pr and .run_id == $run and .run_attempt == $attempt and
+    .head_sha == $head and (.source_sha // .head_sha) == $source and
+    .pr == $pr and .run_id == $run and .run_attempt == $attempt and
     .dirty_tag == $tag and .chart_version == $chart and
     (.chart_sha256 | test("^[0-9a-f]{64}$")) and
     ([.images.proxy, .images.server] | all(test("^sha256:[0-9a-f]{64}$")))

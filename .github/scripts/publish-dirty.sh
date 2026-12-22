@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
 proxy_ref="${IMAGE_PREFIX}-proxy@${PROXY_DIGEST}"
 server_ref="${IMAGE_PREFIX}-server@${SERVER_DIGEST}"
 registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
@@ -45,9 +47,9 @@ printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --passw
 helm push "dist/$chart" "oci://$registry"
 
 chart_sha=$(sha256sum "dist/$chart" | awk '{print $1}')
-jq -n --arg sha "$HEAD_SHA" --argjson pr "$PR" \
+jq -n --arg head "$HEAD_SHA" --arg source "$SOURCE_SHA" --argjson pr "$PR" \
   --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
   --arg tag "$DIRTY_TAG" --arg version "$CHART_VERSION" --arg chart_sha "$chart_sha" \
   --arg proxy "$PROXY_DIGEST" --arg server "$SERVER_DIGEST" \
-  '{head_sha:$sha, pr:$pr, run_id:$run, run_attempt:$attempt, dirty_tag:$tag,
+  '{head_sha:$head, source_sha:$source, pr:$pr, run_id:$run, run_attempt:$attempt, dirty_tag:$tag,
     chart_version:$version, chart_sha256:$chart_sha, images:{proxy:$proxy, server:$server}}' >dist/source.json

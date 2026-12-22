@@ -92,4 +92,4 @@ helm lint deploy/helm/mcp-relay
 
 The Helm chart runs both Linux containers in one Pod with a shared volume. Configure an existing PVC to keep queue data across Pod replacements. [Helm values](deploy/helm/mcp-relay/values.yaml)
 
-Same-repository PRs targeting `main` test and publish dirty images and a chart. When a merged PR has no matching successful CI run, Release runs the same build and tests for the verified source tree before promoting the image digests and chart. [CI workflow](.github/workflows/ci.yml) · [Release workflow](.github/workflows/release.yml)
+Same-repository PRs targeting `main` test and publish dirty images and a chart. Release reuses those artifacts when the merged tree matches the tested PR tree. If the trees differ or matching CI is unavailable, Release builds and tests the exact merge commit and promotes the resulting image digests and chart. [CI workflow](.github/workflows/ci.yml) · [Release workflow](.github/workflows/release.yml)
