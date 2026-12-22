@@ -40,7 +40,13 @@ func run(configPath string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	logs, err := queue.OpenProject(ctx, projectDir, shared.Host, cfg.Queue.EncryptKey)
+	keyCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Proxy.Timeout))
+	key, err := queue.WaitForWorkspaceKey(keyCtx, projectDir, cfg.Queue.EncryptKey, time.Duration(cfg.Proxy.PollInterval))
+	cancel()
+	if err != nil {
+		return err
+	}
+	logs, err := queue.OpenProject(shared.Host, key)
 	if err != nil {
 		return err
 	}
@@ -57,7 +63,7 @@ func run(configPath string) error {
 	go p.readResponses(ctx, time.Duration(cfg.Proxy.PollInterval))
 	stopped := make(chan error, 1)
 	go func() {
-		log.Printf("proxy listening on %s, shared directory %s", cfg.Proxy.Listen, shared.Host)
+		log.Printf("proxy listening on %s, shared directory %s, encrypted=%t", cfg.Proxy.Listen, shared.Host, logs.Encrypted())
 		stopped <- server.ListenAndServe()
 	}()
 	select {

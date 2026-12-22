@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -21,11 +20,16 @@ func ProjectDirectoryOnVM() (string, error) {
 	return VMProjectRoot, err
 }
 
-// ProjectQueue maps a host project or VM checkout to its own shared directory.
+// ProjectQueue maps the configured VM mailbox to the corresponding directory
+// in a host project or the checkout used when the VM mount is absent.
 func (q QueueConfig) ProjectQueue(projectDir string) (SharedRoot, error) {
-	relative := strings.TrimRight(q.OutboxDirOnVM, "/")
-	if relative == "." || !fs.ValidPath(relative) || strings.ContainsAny(relative, "\\:") {
-		return SharedRoot{}, errors.New("queue.outbox_dir_on_vm must be relative to the project root")
+	if !filepath.IsAbs(projectDir) {
+		return SharedRoot{}, errors.New("the mapped project directory must be absolute")
+	}
+	vmPath := strings.TrimRight(q.MboxVMPath, "/")
+	relative, mapped := strings.CutPrefix(vmPath, VMProjectRoot+"/")
+	if !mapped || relative == "." || !fs.ValidPath(relative) || strings.ContainsAny(relative, "\\:") {
+		return SharedRoot{}, errors.New("queue.mbox_vm_path must be an absolute path below " + VMProjectRoot)
 	}
 	local, err := filepath.Localize(relative)
 	if err != nil {
@@ -33,7 +37,7 @@ func (q QueueConfig) ProjectQueue(projectDir string) (SharedRoot, error) {
 	}
 	return SharedRoot{
 		Host:      filepath.Join(projectDir, local),
-		VM:        path.Join(VMProjectRoot, relative),
+		VM:        vmPath,
 		Artifacts: DefaultArtifacts,
 	}, nil
 }

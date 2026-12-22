@@ -1,5 +1,5 @@
 {{- $config := mergeOverwrite (deepCopy .Values.relayConfig) (dict
-    "queue" (dict "inbox_root_on_host" "/projects")
+    "queue" (dict "mbox_host_path" (printf "/projects/%s" .Values.project))
     "proxy" (dict "listen" (printf "0.0.0.0:%d" (int .Values.service.port)))) }}
 apiVersion: v1
 kind: ConfigMap

@@ -19,9 +19,9 @@ MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名�
 | --- | --- |
 | MCPFather | 接收 OpenCode 等客户端的工具调用，将虚拟工具请求转发给 proxy，并可将返回的产物复制到自己的工作目录。 |
 | `mcp-relay-proxy` | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
-| `mcp-relay-server` | 扫描 `queue.inbox_root_on_host` 的直接子项目，为每个活跃项目维护一个 worker，并发布响应和产物。 |
+| `mcp-relay-server` | 扫描 `queue.mbox_host_path` 及其直接子目录的队列，为每条活跃队列维护一个 worker，并发布响应和产物。 |
 
-每个宿主机项目挂载到自己 VM 的 `/workspace`。Proxy 在项目下创建 `.cache/`，server 通过 `app.log` 发现项目。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.default.yaml)
+宿主机项目或包含多个仓库的父目录挂载为 VM 的 `/workspace`。Proxy 在该目录写入 `.cache/app.log`，server 读取宿主机对应文件，并在同一队列目录写入 `app.out`。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.default.yaml)
 
 ### 2. 文件传输
 
@@ -69,7 +69,7 @@ Proxy 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.artifact
 
 ## 安全考虑
 
-收紧共享目录写入权限，并将 proxy 监听在可信入口。白名单程序以宿主机账号权限运行。敏感流量应配置显式的共享队列密钥。Git origin 可能公开，队列加密覆盖消息记录，产物文件依赖文件系统权限。
+限制共享目录的访问权限，并将 proxy 监听在可信入口。白名单程序以宿主机账号权限运行。默认队列密钥保存在共享工作区的 `.git/objects/k/relay.queue-key`。如需隔离队列和密钥的访问权限，单独配置共享密钥。产物文件依赖文件系统权限。
 
 ## 参考实现与验证
 

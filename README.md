@@ -24,11 +24,13 @@ MCP Relay bridges a VM-based MCP server to host commands and named MCP upstreams
 ### Requirements
 
 - Go 1.25 or later.
-- Each host project mounted as `/workspace` in its VM. Git is used when deriving a queue key from the project's origin.
+- A host project or shared parent directory mounted as `/workspace` in the VM.
 
 ### Configure and run
 
-Copy the [shared default configuration](config/relay.default.yaml) to `relay.yaml`. Set `queue.inbox_root_on_host` to the parent of your project directories. Both processes use the same configuration and each project's `.cache/` queue.
+The defaults use `queue.mbox_vm_path: "/workspace/.cache"` and `queue.mbox_host_path: 'C:\workspace\my-projects'`. The VM path must be inside the `/workspace` mount. The server looks for the corresponding mailbox in the host root and in its direct children, and writes each `app.out` next to its `app.log`. For one VM mounting several repositories together, set `mbox_host_path` to that shared parent and mount it as `/workspace`. [Shared default configuration](config/relay.default.yaml)
+
+The host generates `.git/objects/k/relay.queue-key` under `mbox_host_path` on first use and reuses it on restart. The proxy reads the same file under `/workspace` and waits for the host to create it. A configured `queue.encrypt_key` takes precedence over `MCP_RELAY_QUEUE_KEY`; either skips key file creation and must match on both sides. Use an explicit shared key if the VM mounts only a child directory. When upgrading a queue that used another key or plaintext, stop both processes and archive the four queue files before starting a fresh queue.
 
 Run on the host from the source checkout.
 
@@ -66,13 +68,13 @@ Start the Windows server from PowerShell, Command Prompt, or Git Bash. The reque
 
 New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade both Relay binaries together. The updated Relay can read existing AES-GCM records alongside new records in the same queue.
 
-Run this standalone script from the project root with Git Bash on Windows or Bash on Linux and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
+Run this standalone script from the mailbox workspace root with Git Bash on Windows or Bash on Linux and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
 
 ```sh
 bash pkg/queue/debug/openssl-dump.sh .cache/app.log
 ```
 
-The script resolves the key from its second argument, `MCP_RELAY_QUEUE_KEY`, or the current project's local Git origin URL, in that order. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
+The script resolves the key from its second argument, `MCP_RELAY_QUEUE_KEY`, or `.git/objects/k/relay.queue-key` in the current workspace, in that order. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.
 
 ### Test
 

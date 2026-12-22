@@ -16,7 +16,7 @@ func TestQueueKeyPrecedence(t *testing.T) {
 		{"empty", "", "", ""},
 		{"config", "configured", "", "configured"},
 		{"environment only", "", "override", "override"},
-		{"environment overrides config", "configured", "override", "override"},
+		{"config overrides environment", "configured", "override", "configured"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv(KeyEnv, test.env)
@@ -259,25 +259,14 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 		t.Fatalf("dump renamed queue: %q, %v", output, err)
 	}
 
-	t.Run("Git origin fallback", func(t *testing.T) {
-		git, err := exec.LookPath("git")
-		if err != nil {
-			t.Skip("Git is required for the origin fallback")
-		}
-		if err := os.Symlink(git, filepath.Join(tools, "git")); err != nil {
-			t.Skipf("could not isolate Git: %v", err)
-		}
+	t.Run("workspace key file", func(t *testing.T) {
 		project := t.TempDir()
-		const origin = "git@example.invalid:group/project.git"
-		for _, args := range [][]string{{"init", "-q"}, {"config", "--local", "remote.origin.url", origin}} {
-			cmd := exec.Command(git, args...)
-			cmd.Dir = project
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("prepare Git origin: %q, %v", out, err)
-			}
-		}
 		t.Setenv(KeyEnv, "")
-		logs, err := Open(project, origin)
+		key, err := EnsureWorkspaceKey(project, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs, err := OpenProject(project, key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -287,7 +276,7 @@ func TestEncryptedQueueOpenSSLDump(t *testing.T) {
 		cmd := dump(logs.Requests.dataPath)
 		cmd.Dir = project
 		if output, err := cmd.CombinedOutput(); err != nil || !bytes.Equal(output, want) {
-			t.Fatalf("dump with Git origin key: %q, %v", output, err)
+			t.Fatalf("dump with workspace key file: %q, %v", output, err)
 		}
 	})
 }
