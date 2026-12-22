@@ -484,8 +484,8 @@ func readArtifact(t *testing.T, r *Runner, shared string, stats *metadata) strin
 		t.Fatal("command did not return an artifact")
 	}
 	name := filepath.Base(stats.HostPath)
-	if r.artifacts.root.Name() != filepath.Join(shared, "artifacts") ||
-		filepath.Dir(stats.HostPath) != r.artifacts.root.Name() || !strings.HasPrefix(name, "cmd-test_") ||
+	if r.artifacts.hostDir != filepath.Join(shared, "artifacts") ||
+		filepath.Dir(stats.HostPath) != r.artifacts.hostDir || !strings.HasPrefix(name, "cmd-test_") ||
 		stats.VMPath != "/vm/shared/artifacts/"+name {
 		t.Fatalf("incorrect artifact paths: %+v", stats)
 	}

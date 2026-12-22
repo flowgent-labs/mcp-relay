@@ -21,8 +21,9 @@ import (
 )
 
 type artifactStore struct {
-	root  *os.Root
-	vmDir string
+	root    *os.Root
+	hostDir string
+	vmDir   string
 }
 
 type artifactFile struct {
@@ -79,7 +80,11 @@ func newArtifactStore(shared relay.SharedRoot) (artifactStore, error) {
 	if err != nil {
 		return artifactStore{}, err
 	}
-	return artifactStore{root: root, vmDir: path.Join(shared.VM, shared.Artifacts)}, nil
+	return artifactStore{
+		root:    root,
+		hostDir: filepath.Join(shared.Host, dir),
+		vmDir:   path.Join(shared.VM, shared.Artifacts),
+	}, nil
 }
 
 func (s *artifactStore) close() error {
@@ -173,7 +178,7 @@ func (a *artifactFile) publish() (metadata, error) {
 		return metadata{}, errors.Join(err, a.store.root.Remove(name))
 	}
 	a.temp = ""
-	stats.HostPath = filepath.Join(a.store.root.Name(), name)
+	stats.HostPath = filepath.Join(a.store.hostDir, name)
 	stats.VMPath = path.Join(a.store.vmDir, name)
 	return stats, nil
 }
