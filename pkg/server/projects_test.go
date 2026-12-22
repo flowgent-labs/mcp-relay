@@ -17,8 +17,13 @@ func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
 	root := t.TempDir()
 	cfg := relay.Config{Queue: relay.QueueConfig{
 		MboxHostPath: root, MboxVMPath: "/workspace/.cache",
-		PollInterval: relay.Duration(10 * time.Millisecond), EncryptKey: "workspace-test-key",
+		PollInterval: relay.Duration(10 * time.Millisecond),
 	}}
+	key, err := queue.EnsureWorkspaceKey(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Queue.EncryptKey = key
 	shared, err := cfg.Queue.ProjectQueue(root)
 	if err != nil {
 		t.Fatal(err)
@@ -26,12 +31,16 @@ func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
 	if err := os.MkdirAll(shared.Host, 0700); err != nil {
 		t.Fatal(err)
 	}
-	logs, err := queue.OpenProject(t.Context(), root, shared.Host, cfg.Queue.EncryptKey)
+	clientKey, err := queue.WaitForWorkspaceKey(t.Context(), root, "", 10*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs, err := queue.OpenProject(shared.Host, clientKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !logs.Encrypted() {
-		t.Fatal("workspace queue must use the configured key without a Git repository")
+		t.Fatal("workspace queue must use the generated key without a Git repository")
 	}
 	if err := logs.Requests.AppendLine([]byte(`{"jsonrpc":"2.0","id":"workspace","method":"unknown"}`)); err != nil {
 		t.Fatal(err)

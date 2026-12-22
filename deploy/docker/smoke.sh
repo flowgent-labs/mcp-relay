@@ -22,7 +22,7 @@ mkdir -p "$work/projects/test-project"
 printf 'relay smoke test\n' >"$work/projects/test-project/input.txt"
 cat >"$work/relay.yaml" <<'YAML'
 queue:
-  mbox_host_path: /projects
+  mbox_host_path: /projects/test-project
   poll_interval: 25ms
 proxy:
   listen: '0.0.0.0:8080'
@@ -51,4 +51,5 @@ done
 payload='{"jsonrpc":"2.0","id":"smoke","method":"vtools/cmd/exec","params":{"shell":"bash","command":"cat","args":["input.txt"]}}'
 response=$(curl --fail-with-body --silent --show-error --max-time 12 -H 'Content-Type: application/json' -d "$payload" "$url")
 jq -e '.id == "smoke" and .result.exit_code == 0 and .result.stdout == "relay smoke test\n"' <<<"$response" >/dev/null
+test -s "$work/projects/test-project/.git/objects/k/relay.queue-key"
 printf 'Relay smoke test passed for %s.\n' "${MCP_RELAY_TEST_PLATFORM:-the local platform}"

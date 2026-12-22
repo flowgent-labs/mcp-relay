@@ -69,7 +69,7 @@ The proxy returns this response by ID. MCPFather can consume `result.artifact.vm
 
 ## Security Considerations
 
-Restrict write access to the shared directory and keep the proxy on a trusted listener. The host account executes allowlisted programs with its own permissions. Set an explicit shared queue key for sensitive traffic. The Git origin fallback can be public, and queue encryption covers records, while artifact files follow filesystem access controls.
+Restrict access to the shared directory and keep the proxy on a trusted listener. The host account executes allowlisted programs with its own permissions. The default key lives in `.git/objects/k/relay.queue-key` on the shared workspace mount. Use an explicit shared key kept separately when isolating key access from queue access. Artifact files follow filesystem access controls.
 
 ## Reference Implementation and Verification
 

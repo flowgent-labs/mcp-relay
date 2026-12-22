@@ -95,7 +95,7 @@ func scanProjects(ctx context.Context, cfg relay.Config, workers map[string]proj
 		if !request.Mode().IsRegular() {
 			continue
 		}
-		s, err := newServer(ctx, cfg, projectDir, shared)
+		s, err := newServer(cfg, projectDir, shared)
 		if err != nil {
 			log.Printf("open project queue %s: %v", shared.Host, err)
 			continue

@@ -23,8 +23,8 @@ type server struct {
 	pendingReply []byte
 }
 
-func newServer(ctx context.Context, cfg relay.Config, projectDir string, shared relay.SharedRoot) (*server, error) {
-	logs, err := queue.OpenProject(ctx, projectDir, shared.Host, cfg.Queue.EncryptKey)
+func newServer(cfg relay.Config, projectDir string, shared relay.SharedRoot) (*server, error) {
+	logs, err := queue.OpenProject(shared.Host, cfg.Queue.EncryptKey)
 	if err != nil {
 		return nil, err
 	}

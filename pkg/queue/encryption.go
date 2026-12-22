@@ -38,14 +38,7 @@ type Log struct {
 
 // Open binds both logs to the selected format before the process starts I/O.
 func Open(root, configuredKey string) (Logs, error) {
-	return open(root, keyOverride(configuredKey))
-}
-
-func keyOverride(configuredKey string) string {
-	if key := os.Getenv(KeyEnv); key != "" {
-		return key
-	}
-	return configuredKey
+	return open(root, configuredWorkspaceKey(configuredKey))
 }
 
 func open(root, key string) (Logs, error) {

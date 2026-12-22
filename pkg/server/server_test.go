@@ -21,7 +21,7 @@ func TestServerUnknownMethodAndOffsetRecovery(t *testing.T) {
 	if err := queue.AppendLine(path, request); err != nil {
 		t.Fatal(err)
 	}
-	s, err := newServer(context.Background(), cfg, root, shared)
+	s, err := newServer(cfg, root, shared)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestServerUnknownMethodAndOffsetRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restarted, err := newServer(context.Background(), cfg, root, shared)
+	restarted, err := newServer(cfg, root, shared)
 	if err != nil {
 		t.Fatal(err)
 	}

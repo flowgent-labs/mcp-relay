@@ -17,8 +17,8 @@ esac
 export -n key password parameters mac_key inner_pad outer_pad
 key=${2:-${MCP_RELAY_QUEUE_KEY:-}}
 unset MCP_RELAY_QUEUE_KEY
-if [[ -z "$key" ]]; then
-  key=$(git config --local --get remote.origin.url 2>/dev/null) || key=
+if [[ -z "$key" && -f .git/objects/k/relay.queue-key ]]; then
+  key=$(<.git/objects/k/relay.queue-key)
   key=${key%$'\r'}
 fi
 if [[ -z "$key" ]]; then
