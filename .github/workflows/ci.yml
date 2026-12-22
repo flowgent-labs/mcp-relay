@@ -79,6 +79,9 @@ jobs:
       - name: Test from Command Prompt
         shell: cmd
         run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+      - name: Test workspace queue discovery
+        shell: pwsh
+        run: go test ./pkg/server -run=TestScanProjects -v
 
   publish-dirty:
     name: Publish dirty artifacts

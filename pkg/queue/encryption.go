@@ -27,6 +27,9 @@ type Logs struct {
 	Responses Log
 }
 
+// Encrypted reports whether this project's request and response logs use encryption.
+func (l Logs) Encrypted() bool { return l.Requests.codec.cbc != nil }
+
 type Log struct {
 	dataPath   string
 	offsetFile string

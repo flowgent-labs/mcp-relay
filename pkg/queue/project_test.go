@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+func TestProjectQueueWithoutGitOrKeyUsesPlaintext(t *testing.T) {
+	t.Setenv(KeyEnv, "")
+	logs, err := OpenProject(t.Context(), t.TempDir(), t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logs.Encrypted() {
+		t.Fatal("expected plaintext without a configured key or Git origin")
+	}
+}
+
 func TestProjectQueueUsesGitOrigin(t *testing.T) {
 	t.Setenv(KeyEnv, "")
 	git, err := exec.LookPath("git")

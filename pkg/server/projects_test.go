@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,12 +12,77 @@ import (
 	"mcp-relay/pkg/relay"
 )
 
+func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
+	t.Setenv(queue.KeyEnv, "")
+	root := t.TempDir()
+	cfg := relay.Config{Queue: relay.QueueConfig{
+		MboxHostPath: root, MboxVMPath: "/workspace/.cache",
+		PollInterval: relay.Duration(10 * time.Millisecond), EncryptKey: "workspace-test-key",
+	}}
+	shared, err := cfg.Queue.ProjectQueue(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(shared.Host, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := queue.OpenProject(t.Context(), root, shared.Host, cfg.Queue.EncryptKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !logs.Encrypted() {
+		t.Fatal("workspace queue must use the configured key without a Git repository")
+	}
+	if err := logs.Requests.AppendLine([]byte(`{"jsonrpc":"2.0","id":"workspace","method":"unknown"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Open(shared.Host, ""); err == nil {
+		t.Fatal("expected the workspace request to require its key")
+	}
+
+	workers := make(map[string]projectWorker)
+	t.Cleanup(func() {
+		for _, worker := range workers {
+			worker.stop()
+		}
+	})
+	if err := scanProjects(t.Context(), cfg, workers); err != nil {
+		t.Fatal(err)
+	}
+	if len(workers) != 1 || workers[root].done == nil {
+		t.Fatalf("expected a worker for the inbox root, got %v", workers)
+	}
+	reader, err := logs.Responses.NewTailer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		messages, err := reader.Poll()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) == 0 {
+			continue
+		}
+		var response relay.Response
+		if err := json.Unmarshal(messages[0], &response); err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) != 1 || string(response.ID) != `"workspace"` ||
+			response.Error == nil || response.Error.Code != -32601 {
+			t.Fatalf("unexpected response from the root queue: %s", messages[0])
+		}
+		return
+	}
+	t.Fatal("server did not write app.out in the workspace root queue")
+}
+
 func TestScanProjectsDiscoversDirectChildren(t *testing.T) {
 	t.Setenv(queue.KeyEnv, "")
 	cfg := relay.Config{Queue: relay.QueueConfig{
-		InboxRootOnHost: t.TempDir(), OutboxDirOnVM: ".cache/", PollInterval: relay.Duration(10 * time.Millisecond),
+		MboxHostPath: t.TempDir(), MboxVMPath: "/workspace/.cache", PollInterval: relay.Duration(10 * time.Millisecond),
 	}}
-	root := cfg.Queue.InboxRootOnHost
+	root := cfg.Queue.MboxHostPath
 	workers := make(map[string]projectWorker)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {

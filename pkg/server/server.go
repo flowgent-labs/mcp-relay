@@ -38,10 +38,11 @@ func newServer(ctx context.Context, cfg relay.Config, projectDir string, shared 
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.Logging.Level})).
 		With("project", filepath.Base(projectDir))
-	commands, err := command.NewRunner(shared, cfg.Queue.InboxRootOnHost, projectDir, cfg.Server.Command, logger)
+	commands, err := command.NewRunner(shared, cfg.Queue.MboxHostPath, projectDir, cfg.Server.Command, logger)
 	if err != nil {
 		return nil, err
 	}
+	logger.Info("project queue opened", "shared_dir", shared.Host, "encrypted", logs.Encrypted())
 	return &server{
 		requests:  requests,
 		responses: logs.Responses,

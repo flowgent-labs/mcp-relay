@@ -19,9 +19,9 @@ MCP Relay lets a VM-based MCP server use approved host tools and named MCP upstr
 | --- | --- |
 | MCPFather | Receives tool calls from clients such as OpenCode and forwards virtual-tool requests to the proxy. It can copy a returned artifact into its working directory. |
 | `mcp-relay-proxy` | Receives JSON-RPC 2.0 over HTTP, appends requests to the queue, and returns responses matched by ID. |
-| `mcp-relay-server` | Discovers direct children of `queue.inbox_root_on_host`, runs one worker per active project, and publishes responses and artifacts. |
+| `mcp-relay-server` | Discovers queues in `queue.mbox_host_path` and its direct children, runs one worker per active queue, and publishes responses and artifacts. |
 
-Each host project is mounted at `/workspace` in its own VM. The proxy creates its project-local `.cache/`. The server discovers projects with an `app.log`. Both processes read the same `relay.yaml`. [Default configuration](../../config/relay.default.yaml)
+A host project or shared parent directory is mounted at `/workspace` in its VM. The proxy writes `.cache/app.log` in that directory. The server reads the corresponding host queue and writes `app.out` next to it. Both processes read the same `relay.yaml`. [Default configuration](../../config/relay.default.yaml)
 
 ### 2. File transport
 

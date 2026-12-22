@@ -24,11 +24,13 @@ MCP Relay bridges a VM-based MCP server to host commands and named MCP upstreams
 ### Requirements
 
 - Go 1.25 or later.
-- Each host project mounted as `/workspace` in its VM. Git is used when deriving a queue key from the project's origin.
+- A host project or shared parent directory mounted as `/workspace` in the VM. Git is used when deriving a queue key from the mounted directory's origin.
 
 ### Configure and run
 
-Copy the [shared default configuration](config/relay.default.yaml) to `relay.yaml`. Set `queue.inbox_root_on_host` to the parent of your project directories. Both processes use the same configuration and each project's `.cache/` queue.
+The defaults use `queue.mbox_vm_path: "/workspace/.cache"` and `queue.mbox_host_path: 'C:\workspace\my-project'`. The VM path must be inside the `/workspace` mount. The server looks for the corresponding mailbox in the host root and in its direct children, and writes each `app.out` next to its `app.log`. For one VM mounting several repositories together, set `mbox_host_path` to that shared parent and mount it as `/workspace`. [Shared default configuration](config/relay.default.yaml)
+
+Set the same `queue.encrypt_key` or `MCP_RELAY_QUEUE_KEY` on both ends to encrypt a workspace queue. With neither set, Relay uses the Git origin of the directory that owns the queue. A directory with no origin uses plaintext. When changing an existing queue's key or encryption mode, stop both processes and archive its four queue files together before starting a fresh queue.
 
 Run on the host from the source checkout.
 

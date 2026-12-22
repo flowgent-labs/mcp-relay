@@ -2,8 +2,8 @@
 queue:
   encrypt_key: ''  # Empty uses the project Git origin. MCP_RELAY_QUEUE_KEY takes precedence.
   poll_interval: 500ms
-  outbox_dir_on_vm: .cache/  # Relative to /workspace and to each host project.
-  inbox_root_on_host: 'C:\workspace\my-project\'
+  mbox_vm_path: "/workspace/.cache"  # Absolute mailbox path inside the VM mount.
+  mbox_host_path: 'C:\workspace\my-project'  # Absolute workspace root on the host.
 
 proxy:
   listen: '127.0.0.1:8080'

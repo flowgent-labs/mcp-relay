@@ -17,11 +17,11 @@ import (
 )
 
 const (
-	DefaultArtifacts       = "artifacts"
-	DefaultConfigPath      = "relay.yaml"
-	defaultSharedDirectory = ".cache/"
-	defaultInboxRoot       = `C:\workspace\my-project\`
-	defaultPollInterval    = Duration(500 * time.Millisecond)
+	DefaultArtifacts    = "artifacts"
+	DefaultConfigPath   = "relay.yaml"
+	defaultMboxVMPath   = VMProjectRoot + "/.cache"
+	defaultMboxHostPath = `C:\workspace\my-project`
+	defaultPollInterval = Duration(500 * time.Millisecond)
 )
 
 type Config struct {
@@ -37,10 +37,10 @@ type LoggingConfig struct {
 }
 
 type QueueConfig struct {
-	EncryptKey      string   `json:"encrypt_key"`
-	PollInterval    Duration `json:"poll_interval"`
-	OutboxDirOnVM   string   `json:"outbox_dir_on_vm"`
-	InboxRootOnHost string   `json:"inbox_root_on_host"`
+	EncryptKey   string   `json:"encrypt_key"`
+	PollInterval Duration `json:"poll_interval"`
+	MboxVMPath   string   `json:"mbox_vm_path"`
+	MboxHostPath string   `json:"mbox_host_path"`
 }
 
 type ProxyConfig struct {
@@ -139,11 +139,11 @@ func applyConfigDefault(cfg any) {
 		if c.Queue.PollInterval == 0 {
 			c.Queue.PollInterval = defaultPollInterval
 		}
-		if c.Queue.OutboxDirOnVM == "" {
-			c.Queue.OutboxDirOnVM = defaultSharedDirectory
+		if c.Queue.MboxVMPath == "" {
+			c.Queue.MboxVMPath = defaultMboxVMPath
 		}
-		if c.Queue.InboxRootOnHost == "" {
-			c.Queue.InboxRootOnHost = defaultInboxRoot
+		if c.Queue.MboxHostPath == "" {
+			c.Queue.MboxHostPath = defaultMboxHostPath
 		}
 		if c.Proxy.Listen == "" {
 			c.Proxy.Listen = "127.0.0.1:8080"

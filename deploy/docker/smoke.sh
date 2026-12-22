@@ -22,7 +22,7 @@ mkdir -p "$work/projects/test-project"
 printf 'relay smoke test\n' >"$work/projects/test-project/input.txt"
 cat >"$work/relay.yaml" <<'YAML'
 queue:
-  inbox_root_on_host: /projects
+  mbox_host_path: /projects
   poll_interval: 25ms
 proxy:
   listen: '0.0.0.0:8080'

@@ -7,20 +7,27 @@ import (
 
 func TestProjectQueuePaths(t *testing.T) {
 	parent := t.TempDir()
-	for _, name := range []string{"alpha", "beta"} {
-		project := filepath.Join(parent, name)
-		shared, err := (QueueConfig{OutboxDirOnVM: ".cache/"}).ProjectQueue(project)
-		if err != nil || shared.Host != filepath.Join(project, ".cache") ||
-			shared.VM != "/workspace/.cache" {
+	for _, test := range []struct {
+		project, vm, wantHost, wantVM string
+	}{
+		{parent, "/workspace/.cache", filepath.Join(parent, ".cache"), "/workspace/.cache"},
+		{filepath.Join(parent, "alpha"), "/workspace/.cache/", filepath.Join(parent, "alpha", ".cache"), "/workspace/.cache"},
+		{filepath.Join(parent, "beta"), "/workspace/.relay/queue", filepath.Join(parent, "beta", ".relay", "queue"), "/workspace/.relay/queue"},
+	} {
+		shared, err := (QueueConfig{MboxVMPath: test.vm}).ProjectQueue(test.project)
+		if err != nil || shared.Host != test.wantHost || shared.VM != test.wantVM {
 			t.Fatalf("project paths = %+v, %v", shared, err)
 		}
 	}
 }
 
-func TestProjectQueueRejectsNonlocalPaths(t *testing.T) {
-	for _, dir := range []string{".", "../queue", "/workspace/.cache", `C:\cache`} {
-		if _, err := (QueueConfig{OutboxDirOnVM: dir}).ProjectQueue(t.TempDir()); err == nil {
-			t.Errorf("accepted outbox path %q", dir)
+func TestProjectQueueRejectsUnmappedPaths(t *testing.T) {
+	for _, dir := range []string{".cache", "../queue", "/tmp/.cache", "/workspace", "/workspace-other/.cache", "/workspace/../queue", `C:\cache`} {
+		if _, err := (QueueConfig{MboxVMPath: dir}).ProjectQueue(t.TempDir()); err == nil {
+			t.Errorf("accepted VM mailbox path %q", dir)
 		}
+	}
+	if _, err := (QueueConfig{MboxVMPath: "/workspace/.cache"}).ProjectQueue("relative-project"); err == nil {
+		t.Error("accepted a relative project directory")
 	}
 }

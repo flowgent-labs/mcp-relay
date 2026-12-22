@@ -57,7 +57,7 @@ func run(configPath string) error {
 	go p.readResponses(ctx, time.Duration(cfg.Proxy.PollInterval))
 	stopped := make(chan error, 1)
 	go func() {
-		log.Printf("proxy listening on %s, shared directory %s", cfg.Proxy.Listen, shared.Host)
+		log.Printf("proxy listening on %s, shared directory %s, encrypted=%t", cfg.Proxy.Listen, shared.Host, logs.Encrypted())
 		stopped <- server.ListenAndServe()
 	}()
 	select {

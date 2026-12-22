@@ -14,7 +14,7 @@ import (
 func TestServerUnknownMethodAndOffsetRecovery(t *testing.T) {
 	t.Setenv(queue.KeyEnv, "")
 	root := t.TempDir()
-	cfg := relay.Config{Queue: relay.QueueConfig{InboxRootOnHost: root}}
+	cfg := relay.Config{Queue: relay.QueueConfig{MboxHostPath: root}}
 	shared := relay.SharedRoot{Host: root, VM: "/workspace/.cache"}
 	path := filepath.Join(root, queue.Requests)
 	request := []byte(`{"jsonrpc":"2.0","id":"test","method":"unknown"}`)

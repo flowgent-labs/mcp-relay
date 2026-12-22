@@ -47,20 +47,23 @@ func serveProjects(ctx context.Context, cfg relay.Config) {
 }
 
 func scanProjects(ctx context.Context, cfg relay.Config, workers map[string]projectWorker) error {
-	root := cfg.Queue.InboxRootOnHost
+	root := cfg.Queue.MboxHostPath
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
 	}
-	seen := make(map[string]bool)
+	projectDirs := make([]string, 0, len(entries)+1)
+	projectDirs = append(projectDirs, root)
 	for _, entry := range entries {
+		if entry.IsDir() {
+			projectDirs = append(projectDirs, filepath.Join(root, entry.Name()))
+		}
+	}
+	seen := make(map[string]bool)
+	for _, projectDir := range projectDirs {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !entry.IsDir() {
-			continue
-		}
-		projectDir := filepath.Join(root, entry.Name())
 		shared, err := cfg.Queue.ProjectQueue(projectDir)
 		if err != nil {
 			return err
@@ -69,7 +72,7 @@ func scanProjects(ctx context.Context, cfg relay.Config, workers map[string]proj
 		if err != nil || !info.IsDir() {
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				seen[projectDir] = true
-				log.Printf("inspect project %s: %v", entry.Name(), err)
+				log.Printf("inspect project queue %s: %v", shared.Host, err)
 			}
 			continue
 		}
@@ -81,13 +84,20 @@ func scanProjects(ctx context.Context, cfg relay.Config, workers map[string]proj
 			worker.stop()
 			delete(workers, projectDir)
 		}
-		request, err := os.Lstat(filepath.Join(shared.Host, queue.Requests))
-		if err != nil || !request.Mode().IsRegular() {
+		requestPath := filepath.Join(shared.Host, queue.Requests)
+		request, err := os.Lstat(requestPath)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				log.Printf("inspect request queue %s: %v", requestPath, err)
+			}
+			continue
+		}
+		if !request.Mode().IsRegular() {
 			continue
 		}
 		s, err := newServer(ctx, cfg, projectDir, shared)
 		if err != nil {
-			log.Printf("open project %s: %v", entry.Name(), err)
+			log.Printf("open project queue %s: %v", shared.Host, err)
 			continue
 		}
 		workerCtx, cancel := context.WithCancel(ctx)

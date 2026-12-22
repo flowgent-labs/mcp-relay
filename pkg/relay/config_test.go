@@ -32,7 +32,8 @@ func TestLoadConfigOverlaysYAML(t *testing.T) {
 	data := `# Config overrides
 --- # Start of the settings
 queue:
-  inbox_root_on_host: 'C:\workspace\proj\' # Windows paths use single quotes
+  mbox_host_path: 'C:\workspace\proj' # Windows paths use single quotes
+  mbox_vm_path: "/workspace/.relay/mailbox"
   encrypt_key: 'it''s # literal'
   poll_interval: 100ms
 proxy:
@@ -64,7 +65,7 @@ logging:
 	if err := LoadConfig("", path, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Queue.InboxRootOnHost != `C:\workspace\proj\` ||
+	if cfg.Queue.MboxHostPath != `C:\workspace\proj` || cfg.Queue.MboxVMPath != "/workspace/.relay/mailbox" ||
 		cfg.Queue.EncryptKey != "it's # literal" || cfg.Proxy.Timeout != Duration(2*time.Second) ||
 		cfg.Proxy.PollInterval != Duration(100*time.Millisecond) ||
 		cfg.Logging.Level != slog.LevelDebug ||
