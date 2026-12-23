@@ -47,6 +47,15 @@ func (s *server) callTool(ctx context.Context, request relay.Request, body []byt
 	}
 	route, found := s.backends[namespace]
 	if !found {
+		switch namespace {
+		case relay.LegacyCommandBackend:
+			route = s.backends[relay.DefaultCommandBackend]
+		case relay.DefaultCommandBackend:
+			route = s.backends[relay.LegacyCommandBackend]
+		}
+		found = route.command != nil
+	}
+	if !found {
 		return relay.Failure(request.ID, -32602, "unknown backend namespace", nil)
 	}
 	if route.command != nil {

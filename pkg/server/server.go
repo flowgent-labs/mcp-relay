@@ -19,6 +19,7 @@ import (
 
 type server struct {
 	namespaceSeparator relay.NamespaceSeparator
+	httpTimeout        time.Duration
 	requests           *queue.Tailer
 	responses          queue.Log
 	backends           map[string]backendRoute
@@ -62,6 +63,7 @@ func newRouter(cfg relay.Config, projectDir string, shared relay.SharedRoot) (*s
 		With("project", filepath.Base(projectDir))
 	s := &server{
 		namespaceSeparator: separator,
+		httpTimeout:        time.Duration(cfg.Server.HTTPTimeout),
 		backends:           routes,
 		connectOrigins:     make(map[string]bool), logger: logger,
 	}

@@ -22,6 +22,7 @@ const (
 	defaultMboxVMPath   = VMProjectRoot + "/.cache"
 	defaultMboxHostPath = `C:\workspace\my-projects\.cache`
 	defaultPollInterval = Duration(500 * time.Millisecond)
+	defaultHTTPTimeout  = Duration(60 * time.Second)
 )
 
 type Config struct {
@@ -30,24 +31,32 @@ type Config struct {
 	Server  ServerConfig   `json:"server"`
 	Logging LoggingConfig  `json:"logging"`
 	Relayer *RelayerConfig `json:"relayer,omitempty"`
+	Bridge  *ProxyConfig   `json:"bridge,omitempty"`
 }
 
 type RelayerConfig struct {
-	Transport RelayTransportConfig `json:"transport"`
-	Proxy     ProxyConfig          `json:"proxy"`
-	Server    ServerConfig         `json:"server"`
+	NamespaceSeparator string                   `json:"namespace_separator"`
+	Transport          RelayTransportConfig     `json:"transport"`
+	Backends           map[string]BackendConfig `json:"backends"`
+	Proxy              *ProxyConfig             `json:"proxy"`  // Legacy configuration.
+	Server             *ServerConfig            `json:"server"` // Legacy configuration.
 }
 
 type RelayTransportConfig struct {
-	Type   string            `json:"type"`
-	File   *QueueConfig      `json:"file"`
-	Direct RelayDirectConfig `json:"direct"`
+	Type    string             `json:"type"`
+	File    *QueueConfig       `json:"file"`
+	Connect RelayConnectConfig `json:"connect"`
+	Direct  RelayDirectConfig  `json:"direct"` // Legacy configuration.
+}
+
+type RelayConnectConfig struct {
+	Listen  string   `json:"listen"`
+	Timeout Duration `json:"timeout"`
 }
 
 type RelayDirectConfig struct {
-	ServerEndpoint string   `json:"server_endpoint"`
-	Timeout        Duration `json:"timeout"`
-	PollInterval   Duration `json:"poll_interval"`
+	Timeout      Duration `json:"timeout"`
+	PollInterval Duration `json:"poll_interval"` // Accepted in legacy YAML.
 }
 
 type LoggingConfig struct {
@@ -63,10 +72,9 @@ type QueueConfig struct {
 }
 
 type ProxyConfig struct {
-	Listen         string   `json:"listen"`
-	ServerEndpoint string   `json:"server_endpoint"`
-	Timeout        Duration `json:"timeout"`
-	PollInterval   Duration `json:"poll_interval"`
+	Listen       string   `json:"listen"`
+	Timeout      Duration `json:"timeout"`
+	PollInterval Duration `json:"poll_interval"`
 }
 
 type ServerConfig struct {
@@ -75,6 +83,7 @@ type ServerConfig struct {
 	Upstream           UpstreamConfig           `json:"upstream"`
 	Command            CommandConfig            `json:"command"`
 	Backends           map[string]BackendConfig `json:"backends"`
+	HTTPTimeout        Duration                 `json:"-"`
 	effectiveBackends  map[string]BackendConfig
 }
 
@@ -180,10 +189,13 @@ func applyConfigDefault(cfg any) {
 			c.Proxy.Listen = "127.0.0.1:8080"
 		}
 		if c.Proxy.Timeout == 0 {
-			c.Proxy.Timeout = Duration(60 * time.Second)
+			c.Proxy.Timeout = defaultHTTPTimeout
 		}
 		if c.Proxy.PollInterval == 0 {
 			c.Proxy.PollInterval = c.Queue.PollInterval
+		}
+		if c.Server.HTTPTimeout == 0 {
+			c.Server.HTTPTimeout = defaultHTTPTimeout
 		}
 		applyConfigDefault(&c.Server.Upstream)
 		applyConfigDefault(&c.Server.Command)
@@ -350,6 +362,9 @@ func finalizeConfig(cfg any) error {
 	if c, ok := cfg.(*Config); ok {
 		if err := c.applyRelayer(); err != nil {
 			return err
+		}
+		if c.Bridge != nil {
+			c.Proxy = *c.Bridge
 		}
 		backends, err := c.Server.EffectiveBackends()
 		if err != nil {

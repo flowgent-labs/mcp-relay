@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,9 +35,32 @@ func TestCONNECTRequiresHTTPSOrigins(t *testing.T) {
 		t.Error("plaintext request reached the target")
 	}))
 	defer plaintext.Close()
-	s := &server{connectOrigins: map[string]bool{
-		upstream.Listener.Addr().String(): true, issuer.Listener.Addr().String(): true,
-	}}
+	const config = `relayer:
+  transport:
+    type: connect
+    connect:
+      listen: 127.0.0.1:8081
+  backends:
+    mcp:
+      url: %s
+    identity:
+      url: %s
+    plaintext:
+      url: %s
+`
+	path := filepath.Join(t.TempDir(), "relay.yaml")
+	if err := os.WriteFile(path, fmt.Appendf(nil, config, upstream.URL, issuer.URL, plaintext.URL), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var cfg relay.Config
+	if err := relay.LoadConfig(path, "", &cfg); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newRouter(cfg, "", relay.SharedRoot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
 	host := httptest.NewServer(s.httpHandler())
 	defer host.Close()
 

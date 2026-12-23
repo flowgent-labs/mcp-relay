@@ -18,7 +18,7 @@ MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名�
 | 角色 | 职责 |
 | --- | --- |
 | MCPFather | 接收 OpenCode 等客户端的工具调用，将虚拟工具请求转发给 proxy，并可将返回的产物复制到自己的工作目录。 |
-| `mcp-relay-proxy` | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
+| `mcp-relay-proxy`（文件 Bridge） | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
 | `mcp-relay-server` | 发现配置的邮箱和直接子项目的对应邮箱，为每条活跃队列维护一个 worker，并发布响应和产物。 |
 
 宿主机项目或包含多个仓库的父目录挂载为 VM 的 `/workspace`。Proxy 在该目录写入 `.cache/app.log`，server 读取宿主机对应文件，并在同一队列目录写入 `app.out`。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.yaml)
@@ -42,7 +42,7 @@ MCPFather 将虚拟工具配置为 `kind: command`，并向 relay 的 HTTP 入�
 {
   "jsonrpc": "2.0", "id": "cmd-001", "method": "tools/call",
   "params": {
-    "name": "command-exec__report",
+    "name": "direct-exec__report",
     "arguments": {
       "shell": "bash", "command": "printf", "args": ["relay ready\n"],
       "output": {"mode": "file", "path": "report.txt"}
@@ -68,7 +68,7 @@ Proxy 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.structur
 
 ### 4. 上游 MCP 路由
 
-The relay resolves the first `__` prefix in `params.name` using its configured backend table. See the [English routing specification](MCP-Relay-Whitepaper.md#core-request-flow).
+Relay 按 `relayer.namespace_separator` 拆分 `params.name` 的首个前缀，从 `relayer.backends` 选择下一跳 Relay、上游 MCP 或本地命令。文件模式下，由 Bridge 跨沙箱传递 JSON-RPC 报文。CONNECT 模式下，宿主机 Relay 在 `relayer.transport.connect.listen` 接收 MCP POST，并为已配置的 HTTPS 目标建立标准 HTTP CONNECT 隧道。 [核心报文流转](MCP-Relay-Whitepaper.md#core-request-flow)
 
 ## 安全考虑
 

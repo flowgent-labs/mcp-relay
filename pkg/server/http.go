@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"mcp-relay/pkg/relay"
 )
@@ -20,6 +19,11 @@ func (s *server) httpHandler() http.Handler {
 			http.Error(w, "browser origin forbidden", http.StatusForbidden)
 			return
 		}
+		if s.httpTimeout > 0 {
+			ctx, cancel := context.WithTimeout(r.Context(), s.httpTimeout)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		if r.Method == http.MethodConnect {
 			host, port, err := net.SplitHostPort(r.Host)
 			authority := net.JoinHostPort(strings.ToLower(host), port)
@@ -27,7 +31,7 @@ func (s *server) httpHandler() http.Handler {
 				http.Error(w, "CONNECT destination is not allowed", http.StatusForbidden)
 				return
 			}
-			dialer := net.Dialer{Timeout: 10 * time.Second}
+			dialer := net.Dialer{}
 			relay.BridgeCONNECT(w, r, func(ctx context.Context, _ string) (net.Conn, error) {
 				return dialer.DialContext(ctx, "tcp", authority)
 			})

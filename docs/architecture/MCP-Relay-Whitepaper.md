@@ -18,7 +18,7 @@ MCP Relay lets a VM-based MCP server use approved host tools and named MCP upstr
 | Role | Responsibility |
 | --- | --- |
 | MCPFather | Receives tool calls from clients such as OpenCode and forwards virtual-tool requests to the proxy. It can copy a returned artifact into its working directory. |
-| `mcp-relay-proxy` | Receives JSON-RPC 2.0 over HTTP, appends requests to the queue, and returns responses matched by ID. |
+| `mcp-relay-proxy` (file Bridge) | Receives JSON-RPC 2.0 over HTTP, appends requests to the queue, and returns responses matched by ID. |
 | `mcp-relay-server` | Discovers the configured mailbox and corresponding mailboxes in direct child projects, runs one worker per active queue, and publishes responses and artifacts. |
 
 A host project or shared parent directory is mounted at `/workspace` in its VM. The proxy writes `.cache/app.log` in that directory. The server reads the corresponding host queue and writes `app.out` next to it. Both processes can load the same `relay.yaml` in file mode. [Default configuration](../../config/relay.yaml)
@@ -36,13 +36,13 @@ The two directions advance independently. Workers handle each project in queue o
 
 ### 3. MCPFather command request
 
-MCPFather declares the virtual tool as `kind: command`. It forwards a JSON-RPC 2.0 POST to the relay HTTP endpoint. This example uses the `command-exec` backend with `printf` explicitly allowed.
+MCPFather declares the virtual tool as `kind: command`. It forwards a JSON-RPC 2.0 POST to the relay HTTP endpoint. This example uses the `direct-exec` backend with `printf` explicitly allowed.
 
 ```json
 {
   "jsonrpc": "2.0", "id": "cmd-001", "method": "tools/call",
   "params": {
-    "name": "command-exec__report",
+    "name": "direct-exec__report",
     "arguments": {
       "shell": "bash", "command": "printf", "args": ["relay ready\n"],
       "output": {"mode": "file", "path": "report.txt"}
@@ -68,16 +68,16 @@ The proxy returns this response by ID. MCPFather can consume `result.structuredC
 
 ### Core request flow
 
-1. OpenCode, Claude Code or Codex calls a virtual tool with `tools/call` and a name such as `command-exec__pod_logs`.
+1. OpenCode, Claude Code or Codex calls a virtual tool with `tools/call` and a name such as `direct-exec__pod_logs`.
 2. MCPFather validates input and evaluates the virtual tool. A Relay-bound step uses `tools/call`, a configured backend prefix and resolved arguments.
-3. With file transport, Relay Proxy passes the complete request and matching ID through the shared mailbox. Relay Server dispatches it after crossing the sandbox boundary. With direct transport, Relay Server accepts MCP Streamable HTTP POSTs and uses the same dispatcher. It can read JSON and request-scoped SSE from MCP backends.
+3. With file transport, the Bridge passes the complete request and matching ID through the shared mailbox. Relay Server dispatches it after crossing the sandbox boundary. With `transport.type: connect`, the host Relay accepts MCP Streamable HTTP POSTs and uses the same dispatcher. It also handles standard HTTP CONNECT for HTTPS authorities configured in `relayer.backends`. It can read JSON and request-scoped SSE from MCP backends.
 4. Relay splits `params.name` at the first `__` and checks its backend map. An `upstream` backend receives the remaining name at its configured MCP endpoint. A `relay` backend receives the remaining name at the next Relay. A local `command` backend checks the host execution policy and runs the rendered argv from `params.arguments`. The response returns under the original request ID.
 
 ### Namespaces and interoperability
 
-The default separator is `__`. Set `relayer.server.namespace_separator` to `"_"` for routes that use single-underscore names. Namespace identifiers cannot contain the active separator or end in an underscore. A route such as `relay-west__clickhouse__run_query` resolves one hop at a time by splitting at the first separator. The tool suffix retains all underscores. Credentials, verification settings and network addresses belong in configuration. Relay preserves protocol metadata such as `progressToken` and `traceparent`. The optional `strip_meta` setting removes legacy routing and infrastructure keys.
+The default separator is `__`. Set `relayer.namespace_separator` to `"_"` for routes that use single-underscore names. Namespace identifiers cannot contain the active separator or end in an underscore. A route such as `relay-west__clickhouse__run_query` resolves one hop at a time by splitting at the first separator. The tool suffix retains all underscores. Credentials, verification settings and network addresses belong in configuration. Relay preserves protocol metadata such as `progressToken` and `traceparent`. The optional `strip_meta` setting removes legacy routing and infrastructure keys.
 
-Relay Server uses named backends in both modes. File transport specializes the request/response exchange for sandboxes that can share files. Direct mode exposes an ordinary MCP endpoint for use by OpenCode, fold, agentgateway, and ContextForge. A file-backed Relay Proxy can likewise serve as one upstream of a policy gateway. The tool name convention matches the IETF draft and the delimiter used by fold. [Proxy Modes draft §8.2](https://www.ietf.org/archive/id/draft-gaikwad-agent-proxy-modes-00.html#section-8.2) · [MCP SEP-993](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/993) · [fold example](https://docs.fold.run/try-the-demo/)
+Relay Server uses named backends in both modes. File transport specializes the request/response exchange for sandboxes that can share files. CONNECT mode exposes an ordinary MCP endpoint for use by OpenCode, fold, agentgateway, and ContextForge. A file-backed Bridge can likewise serve as one upstream of a policy gateway. The tool name convention matches the IETF draft and the delimiter used by fold. [Proxy Modes draft §8.2](https://www.ietf.org/archive/id/draft-gaikwad-agent-proxy-modes-00.html#section-8.2) · [MCP SEP-993](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/993) · [fold example](https://docs.fold.run/try-the-demo/)
 
 ## Security Considerations
 

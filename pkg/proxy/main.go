@@ -27,19 +27,11 @@ func run(configPath string) error {
 	if err := relay.LoadConfig(configPath, relay.DefaultConfigPath, &cfg); err != nil {
 		return err
 	}
+	if cfg.Server.Listen != "" {
+		return fmt.Errorf("Relay Bridge requires transport.type: file")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if cfg.Proxy.ServerEndpoint != "" {
-		handler, err := newHTTPProxy(cfg.Proxy.ServerEndpoint)
-		if err != nil {
-			return err
-		}
-		log.Printf("HTTP relay proxy listening on %s", cfg.Proxy.Listen)
-		return relay.ServeHTTP(ctx, cfg.Proxy.Listen, handler)
-	}
-	if cfg.Relayer != nil && cfg.Relayer.Transport.Type == "direct" {
-		return fmt.Errorf("direct Relay Proxy requires relayer.transport.direct.server_endpoint")
-	}
 	shared, err := cfg.Queue.PrepareProjectQueue(relay.VMProjectRoot)
 	if err != nil {
 		return err
@@ -59,6 +51,6 @@ func run(configPath string) error {
 		return err
 	}
 	go p.readResponses(ctx, time.Duration(cfg.Proxy.PollInterval))
-	log.Printf("proxy listening on %s, shared directory %s, encrypted=%t", cfg.Proxy.Listen, shared.Host, logs.Encrypted())
+	log.Printf("bridge listening on %s, shared directory %s, encrypted=%t", cfg.Proxy.Listen, shared.Host, logs.Encrypted())
 	return relay.ServeHTTP(ctx, cfg.Proxy.Listen, p)
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,29 +25,40 @@ func TestProxyReadsResponsesWhileRequestsRemainInFlight(t *testing.T) {
 	})
 }
 
-func TestHTTPRelayRejectsAbsoluteFormAndForwardsRPC(t *testing.T) {
-	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/" {
-			t.Error("unexpected request reached the host Relay")
-			http.Error(w, "unexpected request", http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer host.Close()
-	proxy, err := newHTTPProxy(host.URL)
+func TestBridgeOnlyAcceptsLocalRPC(t *testing.T) {
+	logs, err := queue.Open(t.TempDir(), "bridge-test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scheme := range []string{"http", "https"} {
+	bridge, err := newProxy(logs, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		method, target string
+		status         int
+	}{
+		{http.MethodPost, "http://upstream.example/mcp", http.StatusForbidden},
+		{http.MethodConnect, "upstream.example:443", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/", http.StatusAccepted},
+	} {
+		const body = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
 		rec := httptest.NewRecorder()
-		proxy.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, scheme+"://upstream.example/mcp", nil))
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("absolute-form %s request returned %d", scheme, rec.Code)
+		bridge.ServeHTTP(rec, httptest.NewRequest(test.method, test.target, strings.NewReader(body)))
+		if rec.Code != test.status {
+			t.Errorf("%s %s returned %d, want %d", test.method, test.target, rec.Code, test.status)
 		}
 	}
-	if rec := post(proxy, `{"jsonrpc":"2.0","id":"request","method":"tools/call","params":{"name":"command-exec__probe","arguments":{}}}`); rec.Code != http.StatusAccepted {
-		t.Fatalf("relative JSON-RPC request returned %d", rec.Code)
+}
+
+func TestBridgeRejectsConnectMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.yaml")
+	const config = "relayer:\n  transport:\n    type: connect\n    connect:\n      listen: 127.0.0.1:8081\n"
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(path); err == nil || !strings.Contains(err.Error(), "requires transport.type: file") {
+		t.Fatalf("unexpected startup result: %v", err)
 	}
 }
 

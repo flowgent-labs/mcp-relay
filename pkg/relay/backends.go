@@ -3,12 +3,16 @@ package relay
 import (
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
 )
 
-const DefaultCommandBackend = "command-exec"
+const (
+	DefaultCommandBackend = "direct-exec"
+	LegacyCommandBackend  = "command-exec"
+)
 
 var backendName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 var executableName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
@@ -61,7 +65,8 @@ func (c ServerConfig) EffectiveBackends() (map[string]BackendConfig, error) {
 	for name, endpoint := range legacy.Endpoints {
 		backends[name] = BackendConfig{Kind: "upstream", UpstreamEndpoint: endpoint}
 	}
-	if len(c.Backends) == 0 || c.Command.hasBoundary() || c.Command.Timeout != 0 {
+	_, explicitLegacyBackend := c.Backends[LegacyCommandBackend]
+	if !explicitLegacyBackend && (len(c.Backends) == 0 || c.Command.hasBoundary() || c.Command.Timeout != 0) {
 		backends[DefaultCommandBackend] = BackendConfig{Kind: "command", CommandConfig: c.Command}
 	}
 	maps.Copy(backends, c.Backends)
@@ -152,33 +157,49 @@ func (c *Config) applyRelayer() error {
 		return nil
 	}
 	r := c.Relayer
-	if r.Transport.File != nil {
-		c.Queue = *r.Transport.File
+	if r.Proxy != nil {
+		c.Proxy = *r.Proxy
 	}
-	c.Proxy = r.Proxy
-	legacy := c.Server
-	c.Server = r.Server
-	if len(legacy.Upstream.Endpoints) != 0 && len(c.Server.Upstream.Endpoints) == 0 {
-		c.Server.Upstream = legacy.Upstream
+	if r.Server != nil {
+		legacy := c.Server
+		c.Server = *r.Server
+		if len(legacy.Upstream.Endpoints) != 0 && len(c.Server.Upstream.Endpoints) == 0 {
+			c.Server.Upstream = legacy.Upstream
+		}
+		if !c.Server.Command.hasBoundary() && c.Server.Command.Timeout == 0 {
+			c.Server.Command = legacy.Command
+		}
 	}
-	if !c.Server.Command.hasBoundary() && c.Server.Command.Timeout == 0 {
-		c.Server.Command = legacy.Command
+	if r.NamespaceSeparator != "" {
+		c.Server.NamespaceSeparator = r.NamespaceSeparator
+	}
+	if r.Backends != nil {
+		backends := make(map[string]BackendConfig, len(c.Server.Backends)+len(r.Backends))
+		maps.Copy(backends, c.Server.Backends)
+		maps.Copy(backends, r.Backends)
+		c.Server.Backends = backends
 	}
 	switch r.Transport.Type {
 	case "", "file":
-		if c.Proxy.ServerEndpoint != "" || c.Server.Listen != "" || r.Transport.Direct.ServerEndpoint != "" {
-			return fmt.Errorf("file relay transport does not accept direct endpoints")
+		if c.Server.Listen != "" {
+			return fmt.Errorf("file relay transport does not accept server.listen")
+		}
+		if r.Transport.File != nil {
+			c.Queue = *r.Transport.File
+		}
+	case "connect":
+		c.Server.Listen = r.Transport.Connect.Listen
+		c.Server.HTTPTimeout = r.Transport.Connect.Timeout
+		if _, port, err := net.SplitHostPort(c.Server.Listen); err != nil || port == "" {
+			return fmt.Errorf("connect relay transport requires relayer.transport.connect.listen as host:port")
 		}
 	case "direct":
-		c.Proxy.ServerEndpoint = r.Transport.Direct.ServerEndpoint
-		if r.Transport.Direct.Timeout != 0 {
-			c.Proxy.Timeout = r.Transport.Direct.Timeout
+		if r.Transport.File != nil {
+			c.Queue = *r.Transport.File
 		}
-		if r.Transport.Direct.PollInterval != 0 {
-			c.Proxy.PollInterval = r.Transport.Direct.PollInterval
-		}
-		if c.Server.Listen == "" && c.Proxy.ServerEndpoint == "" {
-			return fmt.Errorf("direct relay transport requires server.listen or transport.direct.server_endpoint")
+		c.Server.HTTPTimeout = r.Transport.Direct.Timeout
+		if c.Server.Listen == "" {
+			return fmt.Errorf("legacy direct relay transport requires server.listen")
 		}
 	default:
 		return fmt.Errorf("unsupported relayer.transport.type %q", r.Transport.Type)

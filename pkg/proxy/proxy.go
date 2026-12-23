@@ -77,6 +77,10 @@ func (p *proxy) dispatch(line []byte) {
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.IsAbs() {
+		http.Error(w, "bridge requires a local JSON-RPC request", http.StatusForbidden)
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)

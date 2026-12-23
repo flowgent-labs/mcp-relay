@@ -29,10 +29,7 @@ func run(configPath string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if cfg.Server.Listen != "" {
-		return serveDirect(ctx, cfg)
-	}
-	if cfg.Relayer != nil && cfg.Relayer.Transport.Type == "direct" {
-		return fmt.Errorf("direct Relay Server requires relayer.server.listen")
+		return serveConnect(ctx, cfg)
 	}
 	workspace, err := cfg.Queue.HostWorkspace()
 	if err != nil {
@@ -59,7 +56,7 @@ func run(configPath string) error {
 	return nil
 }
 
-func serveDirect(ctx context.Context, cfg relay.Config) error {
+func serveConnect(ctx context.Context, cfg relay.Config) error {
 	backends, err := cfg.Server.EffectiveBackends()
 	if err != nil {
 		return err
@@ -70,7 +67,8 @@ func serveDirect(ctx context.Context, cfg relay.Config) error {
 		if backend.URL != "" {
 			continue
 		}
-		hasMailbox := cfg.Relayer == nil || cfg.Relayer.Transport.File != nil && cfg.Relayer.Transport.File.MboxHostPath != ""
+		hasMailbox := cfg.Relayer == nil || cfg.Relayer.Transport.Type == "direct" &&
+			cfg.Relayer.Transport.File != nil && cfg.Relayer.Transport.File.MboxHostPath != ""
 		if hasMailbox {
 			workspace, err = cfg.Queue.HostWorkspace()
 		} else {
@@ -93,6 +91,6 @@ func serveDirect(ctx context.Context, cfg relay.Config) error {
 		return err
 	}
 	defer router.close()
-	log.Printf("HTTP relay server listening on %s", cfg.Server.Listen)
+	log.Printf("relay CONNECT and MCP listener on %s", cfg.Server.Listen)
 	return relay.ServeHTTP(ctx, cfg.Server.Listen, router.httpHandler())
 }

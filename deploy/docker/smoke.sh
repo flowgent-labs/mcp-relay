@@ -41,18 +41,22 @@ printf ',{"message":"published"}]\n'
 SH
 chmod 0700 "$work/fixtures/gcloud"
 cat >"$work/relay.yaml" <<'YAML'
-queue:
-  mbox_host_path: /projects/test-project/.cache
-  poll_interval: 25ms
-proxy:
+relayer:
+  transport:
+    type: file
+    file:
+      mbox_host_path: /projects/test-project/.cache
+      poll_interval: 25ms
+  backends:
+    direct-exec:
+      kind: command
+      permissions:
+        allow:
+          - "Bash(cat *)"
+          - "Bash(gcloud *)"
+bridge:
   listen: '0.0.0.0:8080'
   timeout: 20s
-server:
-  command:
-    permissions:
-      allow:
-        - "Bash(cat *)"
-        - "Bash(gcloud *)"
 YAML
 
 common=(--pull never --user "$(id -u):$(id -g)" -v "$work/relay.yaml:/relay.yaml:ro")
@@ -90,7 +94,7 @@ assert_no_stray_output() {
 }
 
 # Exercise the same file-mode logging read request as the generated download tool.
-payload='{"jsonrpc":"2.0","id":"gcp-log-download","method":"tools/call","params":{"name":"command-exec__gcp_log_download","arguments":{"shell":"bash","command":"gcloud","args":["logging","read","--project=relay-smoke","--limit=1","--format=json","--quiet","--","timestamp >= 2026-12-22T00:00:00Z"],"output":{"mode":"file"}}}}'
+payload='{"jsonrpc":"2.0","id":"gcp-log-download","method":"tools/call","params":{"name":"direct-exec__gcp_log_download","arguments":{"shell":"bash","command":"gcloud","args":["logging","read","--project=relay-smoke","--limit=1","--format=json","--quiet","--","timestamp >= 2026-12-22T00:00:00Z"],"output":{"mode":"file"}}}}'
 curl --fail-with-body --silent --show-error --max-time 22 -H 'Content-Type: application/json' -d "$payload" "$url" >"$work/download.json" &
 request_pid=$!
 for ((attempt = 0; attempt < 100; attempt++)); do
