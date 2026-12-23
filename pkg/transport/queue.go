@@ -1,5 +1,5 @@
-// Package queue implements an append-only, single-writer JSON Lines queue.
-package queue
+// Package transport implements the Relay file mailbox.
+package transport
 
 import (
 	"bufio"

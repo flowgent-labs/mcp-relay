@@ -11,26 +11,26 @@ import (
 	"testing"
 	"time"
 
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
-func TestProxyReadsResponsesWhileRequestsRemainInFlight(t *testing.T) {
-	t.Setenv(queue.KeyEnv, "")
+func TestBridgeReadsResponsesWhileRequestsRemainInFlight(t *testing.T) {
+	t.Setenv(transport.KeyEnv, "")
 	t.Run("plaintext", func(t *testing.T) {
-		testProxyDuplex(t, "")
+		testBridgeDuplex(t, "")
 	})
 	t.Run("encrypted", func(t *testing.T) {
-		testProxyDuplex(t, "proxy-test-key")
+		testBridgeDuplex(t, "proxy-test-key")
 	})
 }
 
 func TestBridgeOnlyAcceptsLocalRPC(t *testing.T) {
-	logs, err := queue.Open(t.TempDir(), "bridge-test-key")
+	logs, err := transport.Open(t.TempDir(), "bridge-test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bridge, err := newProxy(logs, time.Second)
+	bridge, err := newBridge(logs, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,14 +62,14 @@ func TestBridgeRejectsConnectMode(t *testing.T) {
 	}
 }
 
-func testProxyDuplex(t *testing.T, queueKey string) {
+func testBridgeDuplex(t *testing.T, queueKey string) {
 	t.Helper()
 	dir := t.TempDir()
-	logs, err := queue.Open(dir, queueKey)
+	logs, err := transport.Open(dir, queueKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := newProxy(logs, 3*time.Second)
+	p, err := newBridge(logs, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func testProxyDuplex(t *testing.T, queueKey string) {
 		results[i] = make(chan *httptest.ResponseRecorder, 1)
 		go func() { results[i] <- post(p, requests[i]) }()
 	}
-	peer, err := queue.Open(dir, queueKey)
+	peer, err := transport.Open(dir, queueKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,13 +148,13 @@ func testProxyDuplex(t *testing.T, queueKey string) {
 	reply(0)
 }
 
-func TestProxyTimeoutAndLateReply(t *testing.T) {
-	t.Setenv(queue.KeyEnv, "")
-	logs, err := queue.Open(t.TempDir(), "")
+func TestBridgeTimeoutAndLateReply(t *testing.T) {
+	t.Setenv(transport.KeyEnv, "")
+	logs, err := transport.Open(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := newProxy(logs, 20*time.Millisecond)
+	p, err := newBridge(logs, 20*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}

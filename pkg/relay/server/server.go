@@ -13,15 +13,15 @@ import (
 	"time"
 
 	"mcp-relay-server/internal/command"
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
 type server struct {
 	namespaceSeparator relay.NamespaceSeparator
 	httpTimeout        time.Duration
-	requests           *queue.Tailer
-	responses          queue.Log
+	requests           *transport.Tailer
+	responses          transport.Log
 	backends           map[string]backendRoute
 	connectOrigins     map[string]bool
 	logger             *slog.Logger
@@ -29,7 +29,7 @@ type server struct {
 }
 
 func newServer(cfg relay.Config, projectDir string, shared relay.SharedRoot) (*server, error) {
-	logs, err := queue.OpenProject(shared.Host, cfg.Queue.EncryptKey)
+	logs, err := transport.OpenProject(shared.Host, cfg.Queue.EncryptKey)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,6 @@ go 1.25.0
 
 use (
 	.
-	./pkg/proxy
-	./pkg/server
+	./pkg/bridge
+	./pkg/relay/server
 )

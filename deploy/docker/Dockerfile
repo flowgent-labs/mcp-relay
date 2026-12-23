@@ -8,8 +8,8 @@ WORKDIR /src
 COPY go.mod go.work ./
 COPY pkg/ pkg/
 RUN export CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    && go build -trimpath -o /out/mcp-relay-proxy ./pkg/proxy \
-    && go build -trimpath -o /out/mcp-relay-server ./pkg/server
+    && go build -trimpath -o /out/mcp-relay-proxy ./pkg/bridge \
+    && go build -trimpath -o /out/mcp-relay-server ./pkg/relay/server
 
 FROM ${RUNTIME_IMAGE} AS runtime
 RUN apk add --no-cache ca-certificates git \

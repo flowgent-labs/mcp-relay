@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
 func TestNamespaceRoutesOverFileAndDirect(t *testing.T) {
@@ -26,7 +26,7 @@ func TestNamespaceRoutesOverFileAndDirect(t *testing.T) {
 }
 
 func testNamespaceRoutesOverFileAndDirect(t *testing.T, separator string) {
-	t.Setenv(queue.KeyEnv, "")
+	t.Setenv(transport.KeyEnv, "")
 	t.Setenv("TEST_SONAR_TOKEN", "Bearer sonar-test-token")
 	endpoint, calls, _ := testMCPEndpoint(t, "sonarqube", "Authorization", "Bearer sonar-test-token")
 	next, _ := newRouteFixture(t, relay.ServerConfig{NamespaceSeparator: separator, Upstream: relay.UpstreamConfig{
@@ -116,13 +116,13 @@ func routeFixtureCall(t *testing.T, s *server, mailbox, endpoint, via, body stri
 		}
 		return response
 	}
-	if err := queue.AppendLine(filepath.Join(mailbox, queue.Requests), []byte(body)); err != nil {
+	if err := transport.AppendLine(filepath.Join(mailbox, transport.Requests), []byte(body)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.consume(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := queue.NewTailer(filepath.Join(mailbox, queue.Responses), filepath.Join(mailbox, "test-response.idx"))
+	reader, err := transport.NewTailer(filepath.Join(mailbox, transport.Responses), filepath.Join(mailbox, "test-response.idx"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -45,10 +45,10 @@ jobs:
           cache: false
       - name: Test and build both programs
         run: |
-          go test -race ./... ./pkg/proxy/... ./pkg/server/...
-          go vet ./... ./pkg/proxy/... ./pkg/server/...
-          go build ./pkg/proxy/... ./pkg/server/...
-          GOOS=windows GOARCH=amd64 go build ./pkg/proxy/... ./pkg/server/...
+          go test -race ./... ./pkg/bridge/... ./pkg/relay/server/...
+          go vet ./... ./pkg/bridge/... ./pkg/relay/server/...
+          go build ./pkg/bridge/... ./pkg/relay/server/...
+          GOOS=windows GOARCH=amd64 go build ./pkg/bridge/... ./pkg/relay/server/...
       - uses: azure/setup-helm@v4
         with:
           version: v3.17.0
@@ -72,16 +72,16 @@ jobs:
           cache: false
       - name: Test from Git Bash
         shell: bash
-        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+        run: go test ./pkg/relay/server/internal/command -run=TestWindowsBash -v
       - name: Test from PowerShell
         shell: pwsh
-        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+        run: go test ./pkg/relay/server/internal/command -run=TestWindowsBash -v
       - name: Test from Command Prompt
         shell: cmd
-        run: go test ./pkg/server/internal/command -run=TestWindowsBash -v
+        run: go test ./pkg/relay/server/internal/command -run=TestWindowsBash -v
       - name: Test workspace key, queue discovery, and artifact paths
         shell: pwsh
-        run: go test ./pkg/queue ./pkg/server ./pkg/server/internal/command -run 'TestWorkspaceKey|TestScanProjects|TestArtifactStaging' -v
+        run: go test ./pkg/transport ./pkg/relay/server ./pkg/relay/server/internal/command -run 'TestWorkspaceKey|TestScanProjects|TestArtifactStaging' -v
 
   publish-dirty:
     name: Publish dirty artifacts

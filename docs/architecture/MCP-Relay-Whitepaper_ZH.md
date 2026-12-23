@@ -76,4 +76,4 @@ Relay 按 `relayer.namespace_separator` 拆分 `params.name` 的首个前缀，�
 
 ## 参考实现与验证
 
-入口见 [proxy](../../pkg/proxy/main.go)、[server](../../pkg/server/main.go) 和[队列实现](../../pkg/queue/queue.go)。[测试命令](../../README.md#build-and-test)覆盖队列恢复、并发分发、上游路由与命令产物处理。
+入口见 [Bridge](../../pkg/bridge/main.go)、[server](../../pkg/relay/server/main.go) 和[队列实现](../../pkg/transport/queue.go)。[测试命令](../../README.md#build-and-test)覆盖队列恢复、并发分发、上游路由与命令产物处理。

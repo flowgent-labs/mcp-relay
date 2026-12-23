@@ -9,15 +9,15 @@ import (
 	"sync"
 	"time"
 
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
 const maxRequestBytes = 4 << 20
 
-type proxy struct {
-	requests  queue.Log
-	responses *queue.Tailer
+type bridge struct {
+	requests  transport.Log
+	responses *transport.Tailer
 	timeout   time.Duration
 
 	appendMu sync.Mutex
@@ -25,12 +25,12 @@ type proxy struct {
 	waiters  map[string]chan []byte
 }
 
-func newProxy(logs queue.Logs, timeout time.Duration) (*proxy, error) {
+func newBridge(logs transport.Logs, timeout time.Duration) (*bridge, error) {
 	tailer, err := logs.Responses.NewTailer()
 	if err != nil {
 		return nil, err
 	}
-	return &proxy{
+	return &bridge{
 		requests:  logs.Requests,
 		responses: tailer,
 		timeout:   timeout,
@@ -38,7 +38,7 @@ func newProxy(logs queue.Logs, timeout time.Duration) (*proxy, error) {
 	}, nil
 }
 
-func (p *proxy) readResponses(ctx context.Context, interval time.Duration) {
+func (p *bridge) readResponses(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -56,7 +56,7 @@ func (p *proxy) readResponses(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (p *proxy) dispatch(line []byte) {
+func (p *bridge) dispatch(line []byte) {
 	var response struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
@@ -76,7 +76,7 @@ func (p *proxy) dispatch(line []byte) {
 	delete(p.waiters, key)
 }
 
-func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (p *bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.IsAbs() {
 		http.Error(w, "bridge requires a local JSON-RPC request", http.StatusForbidden)
 		return
@@ -151,13 +151,13 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p *proxy) append(body []byte) error {
+func (p *bridge) append(body []byte) error {
 	p.appendMu.Lock()
 	defer p.appendMu.Unlock()
 	return p.requests.AppendLine(body)
 }
 
-func (p *proxy) abandon(key string, waiter chan []byte) {
+func (p *bridge) abandon(key string, waiter chan []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.waiters[key] == waiter {

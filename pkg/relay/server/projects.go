@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
 type projectWorker struct {
@@ -87,7 +87,7 @@ func scanProjects(ctx context.Context, cfg relay.Config, workers map[string]proj
 			worker.stop()
 			delete(workers, projectDir)
 		}
-		requestPath := filepath.Join(shared.Host, queue.Requests)
+		requestPath := filepath.Join(shared.Host, transport.Requests)
 		request, err := os.Lstat(requestPath)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {

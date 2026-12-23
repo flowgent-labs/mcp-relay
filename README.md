@@ -35,13 +35,13 @@ The host creates `.git/objects/k/relay.queue-key` inside `mbox_host_path`. On up
 Run on the host from the source checkout.
 
 ```sh
-go run ./pkg/server -config relay.yaml
+go run ./pkg/relay/server -config relay.yaml
 ```
 
 Run the file Bridge in the VM from its source checkout. The Bridge retains the `mcp-relay-proxy` binary name.
 
 ```sh
-go run ./pkg/proxy -config relay.yaml
+go run ./pkg/bridge -config relay.yaml
 ```
 
 Point MCPFather at `http://127.0.0.1:8080/` inside the VM. The whitepaper includes a [command request and artifact response](docs/architecture/MCP-Relay-Whitepaper.md#3-mcpfather-command-request).
@@ -89,7 +89,7 @@ New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade b
 Run this standalone script with Bash and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
 
 ```sh
-bash /path/to/mcp-relay/pkg/queue/debug/queue-dump.sh /path/to/workspace/.cache/app.log
+bash /path/to/mcp-relay/pkg/transport/debug/queue-dump.sh /path/to/workspace/.cache/app.log
 ```
 
 The script first uses its second argument or `MCP_RELAY_QUEUE_KEY`. It then searches the queue's directory and its ancestors for `.git/objects/k/relay.queue-key`, with the current workspace as a fallback for copied logs. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.

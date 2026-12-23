@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
 func main() {
@@ -37,16 +37,16 @@ func run(configPath string) error {
 		return err
 	}
 	keyCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Proxy.Timeout))
-	key, err := queue.WaitForMailboxKey(keyCtx, shared.Host, cfg.Queue.EncryptKey, time.Duration(cfg.Proxy.PollInterval))
+	key, err := transport.WaitForMailboxKey(keyCtx, shared.Host, cfg.Queue.EncryptKey, time.Duration(cfg.Proxy.PollInterval))
 	cancel()
 	if err != nil {
 		return err
 	}
-	logs, err := queue.OpenProject(shared.Host, key)
+	logs, err := transport.OpenProject(shared.Host, key)
 	if err != nil {
 		return err
 	}
-	p, err := newProxy(logs, time.Duration(cfg.Proxy.Timeout))
+	p, err := newBridge(logs, time.Duration(cfg.Proxy.Timeout))
 	if err != nil {
 		return err
 	}

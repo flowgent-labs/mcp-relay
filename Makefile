@@ -7,7 +7,7 @@ GOARCH ?= $(shell $(GO) env GOARCH)
 BUILD_FLAGS ?= -trimpath
 TEST_FLAGS ?= -race
 
-GO_PACKAGES := ./... ./pkg/proxy/... ./pkg/server/...
+GO_PACKAGES := ./... ./pkg/bridge/... ./pkg/relay/server/...
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 BIN_DIR = bin/$(GOOS)-$(GOARCH)
 EXE = $(if $(filter windows,$(GOOS)),.exe)
@@ -29,8 +29,8 @@ help:
 
 build:
 	@mkdir -p "$(BIN_DIR)"
-	GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(BUILD_FLAGS) -o "$(BIN_DIR)/mcp-relay-proxy$(EXE)" ./pkg/proxy
-	GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(BUILD_FLAGS) -o "$(BIN_DIR)/mcp-relay-server$(EXE)" ./pkg/server
+	GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(BUILD_FLAGS) -o "$(BIN_DIR)/mcp-relay-proxy$(EXE)" ./pkg/bridge
+	GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(BUILD_FLAGS) -o "$(BIN_DIR)/mcp-relay-server$(EXE)" ./pkg/relay/server
 
 build-all:
 	@set -e; for platform in $(PLATFORMS); do \
@@ -38,7 +38,7 @@ build-all:
 	done
 
 install:
-	$(GO) install $(BUILD_FLAGS) ./pkg/proxy ./pkg/server
+	$(GO) install $(BUILD_FLAGS) ./pkg/bridge ./pkg/relay/server
 
 test-ut:
 	$(GO) test $(TEST_FLAGS) $(GO_PACKAGES)

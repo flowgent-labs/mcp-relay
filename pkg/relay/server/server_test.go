@@ -7,18 +7,18 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
 func TestServerUnknownMethodAndOffsetRecovery(t *testing.T) {
-	t.Setenv(queue.KeyEnv, "")
+	t.Setenv(transport.KeyEnv, "")
 	root := t.TempDir()
 	cfg := relay.Config{Queue: relay.QueueConfig{MboxHostPath: root}}
 	shared := relay.SharedRoot{Host: root, VM: "/workspace/.cache"}
-	path := filepath.Join(root, queue.Requests)
+	path := filepath.Join(root, transport.Requests)
 	request := []byte(`{"jsonrpc":"2.0","id":"test","method":"unknown"}`)
-	if err := queue.AppendLine(path, request); err != nil {
+	if err := transport.AppendLine(path, request); err != nil {
 		t.Fatal(err)
 	}
 	s, err := newServer(cfg, root, shared)
@@ -28,14 +28,14 @@ func TestServerUnknownMethodAndOffsetRecovery(t *testing.T) {
 	defer s.close()
 
 	// Force an append failure and verify that the request remains uncommitted.
-	responsePath := filepath.Join(root, queue.Responses)
+	responsePath := filepath.Join(root, transport.Responses)
 	if err := os.Mkdir(responsePath, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.consume(context.Background()); err == nil {
 		t.Fatal("expected response append error")
 	}
-	if _, err := os.Stat(filepath.Join(root, queue.ReqOffset)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, transport.ReqOffset)); !os.IsNotExist(err) {
 		t.Fatalf("unexpected request offset: %v", err)
 	}
 	if err := os.Remove(responsePath); err != nil {
@@ -53,7 +53,7 @@ func TestServerUnknownMethodAndOffsetRecovery(t *testing.T) {
 	if err := restarted.consume(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := queue.NewTailer(responsePath, filepath.Join(root, queue.RespOffset))
+	reader, err := transport.NewTailer(responsePath, filepath.Join(root, transport.RespOffset))
 	if err != nil {
 		t.Fatal(err)
 	}

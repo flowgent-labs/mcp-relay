@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
 func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
-	t.Setenv(queue.KeyEnv, "")
+	t.Setenv(transport.KeyEnv, "")
 	root := t.TempDir()
 	cfg := relay.Config{Queue: relay.QueueConfig{
 		MboxHostPath: filepath.Join(root, ".cache"), MboxVMPath: "/workspace/.cache",
@@ -23,16 +23,16 @@ func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := queue.EnsureMailboxKey(shared.Host, root, "")
+	key, err := transport.EnsureMailboxKey(shared.Host, root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Queue.EncryptKey = key
-	clientKey, err := queue.WaitForMailboxKey(t.Context(), shared.Host, "", 10*time.Millisecond)
+	clientKey, err := transport.WaitForMailboxKey(t.Context(), shared.Host, "", 10*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
-	logs, err := queue.OpenProject(shared.Host, clientKey)
+	logs, err := transport.OpenProject(shared.Host, clientKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
 	if err := logs.Requests.AppendLine([]byte(`{"jsonrpc":"2.0","id":"workspace","method":"unknown"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := queue.Open(shared.Host, ""); err == nil {
+	if _, err := transport.Open(shared.Host, ""); err == nil {
 		t.Fatal("expected the workspace request to require its key")
 	}
 
@@ -84,7 +84,7 @@ func TestScanProjectsServesEncryptedWorkspaceRootQueue(t *testing.T) {
 }
 
 func TestScanProjectsDiscoversDirectChildren(t *testing.T) {
-	t.Setenv(queue.KeyEnv, "")
+	t.Setenv(transport.KeyEnv, "")
 	root := t.TempDir()
 	cfg := relay.Config{Queue: relay.QueueConfig{
 		MboxHostPath: filepath.Join(root, ".cache"), MboxVMPath: "/workspace/.cache", PollInterval: relay.Duration(10 * time.Millisecond),
@@ -104,7 +104,7 @@ func TestScanProjectsDiscoversDirectChildren(t *testing.T) {
 		if err := os.MkdirAll(inbox, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := queue.AppendLine(filepath.Join(inbox, queue.Requests), []byte(`{"jsonrpc":"2.0","id":1,"method":"unknown"}`)); err != nil {
+		if err := transport.AppendLine(filepath.Join(inbox, transport.Requests), []byte(`{"jsonrpc":"2.0","id":1,"method":"unknown"}`)); err != nil {
 			t.Fatal(err)
 		}
 		return dir

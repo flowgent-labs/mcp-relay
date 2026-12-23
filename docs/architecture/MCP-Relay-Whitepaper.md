@@ -85,4 +85,4 @@ Restrict access to the shared directory and keep the proxy on a trusted listener
 
 ## Reference Implementation and Verification
 
-The main entry points are [proxy](../../pkg/proxy/main.go), [server](../../pkg/server/main.go), and [queue](../../pkg/queue/queue.go). The [test commands](../../README.md#build-and-test) cover queue recovery, concurrent dispatch, upstream routing, and command artifact handling.
+The main entry points are [Bridge](../../pkg/bridge/main.go), [server](../../pkg/relay/server/main.go), and [queue](../../pkg/transport/queue.go). The [test commands](../../README.md#build-and-test) cover queue recovery, concurrent dispatch, upstream routing, and command artifact handling.

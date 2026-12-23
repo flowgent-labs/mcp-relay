@@ -9,8 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"mcp-relay/pkg/queue"
 	"mcp-relay/pkg/relay"
+	"mcp-relay/pkg/transport"
 )
 
 func main() {
@@ -46,7 +46,7 @@ func run(configPath string) error {
 	if _, err := newUpstreams(backends); err != nil {
 		return err
 	}
-	key, err := queue.EnsureMailboxKey(shared.Host, workspace, cfg.Queue.EncryptKey)
+	key, err := transport.EnsureMailboxKey(shared.Host, workspace, cfg.Queue.EncryptKey)
 	if err != nil {
 		return fmt.Errorf("initialize workspace queue key: %w", err)
 	}
