@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -27,12 +27,23 @@ func run(configPath string) error {
 	if err := relay.LoadConfig(configPath, relay.DefaultConfigPath, &cfg); err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if cfg.Proxy.ServerEndpoint != "" {
+		handler, err := newHTTPProxy(cfg.Proxy.ServerEndpoint)
+		if err != nil {
+			return err
+		}
+		log.Printf("HTTP relay proxy listening on %s", cfg.Proxy.Listen)
+		return relay.ServeHTTP(ctx, cfg.Proxy.Listen, handler)
+	}
+	if cfg.Relayer != nil && cfg.Relayer.Transport.Type == "direct" {
+		return fmt.Errorf("direct Relay Proxy requires relayer.transport.direct.server_endpoint")
+	}
 	shared, err := cfg.Queue.PrepareProjectQueue(relay.VMProjectRoot)
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	keyCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Proxy.Timeout))
 	key, err := queue.WaitForMailboxKey(keyCtx, shared.Host, cfg.Queue.EncryptKey, time.Duration(cfg.Proxy.PollInterval))
 	cancel()
@@ -47,22 +58,7 @@ func run(configPath string) error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{
-		Addr:              cfg.Proxy.Listen,
-		Handler:           p,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-	}
 	go p.readResponses(ctx, time.Duration(cfg.Proxy.PollInterval))
-	stopped := make(chan error, 1)
-	go func() {
-		log.Printf("proxy listening on %s, shared directory %s, encrypted=%t", cfg.Proxy.Listen, shared.Host, logs.Encrypted())
-		stopped <- server.ListenAndServe()
-	}()
-	select {
-	case err := <-stopped:
-		return err
-	case <-ctx.Done():
-		return server.Close()
-	}
+	log.Printf("proxy listening on %s, shared directory %s, encrypted=%t", cfg.Proxy.Listen, shared.Host, logs.Encrypted())
+	return relay.ServeHTTP(ctx, cfg.Proxy.Listen, p)
 }

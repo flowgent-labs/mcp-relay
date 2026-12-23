@@ -23,6 +23,32 @@ func TestProxyReadsResponsesWhileRequestsRemainInFlight(t *testing.T) {
 	})
 }
 
+func TestHTTPRelayRejectsAbsoluteFormAndForwardsRPC(t *testing.T) {
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/" {
+			t.Error("unexpected request reached the host Relay")
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer host.Close()
+	proxy, err := newHTTPProxy(host.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scheme := range []string{"http", "https"} {
+		rec := httptest.NewRecorder()
+		proxy.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, scheme+"://upstream.example/mcp", nil))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("absolute-form %s request returned %d", scheme, rec.Code)
+		}
+	}
+	if rec := post(proxy, `{"jsonrpc":"2.0","id":"request","method":"tools/call","params":{"name":"command-exec__probe","arguments":{}}}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("relative JSON-RPC request returned %d", rec.Code)
+	}
+}
+
 func testProxyDuplex(t *testing.T, queueKey string) {
 	t.Helper()
 	dir := t.TempDir()

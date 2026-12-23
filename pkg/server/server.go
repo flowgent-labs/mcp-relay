@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"mcp-relay-server/internal/command"
@@ -15,12 +18,13 @@ import (
 )
 
 type server struct {
-	requests     *queue.Tailer
-	responses    queue.Log
-	commands     *command.Runner
-	upstreams    map[string]upstreamRoute
-	logger       *slog.Logger
-	pendingReply []byte
+	namespaceSeparator relay.NamespaceSeparator
+	requests           *queue.Tailer
+	responses          queue.Log
+	backends           map[string]backendRoute
+	connectOrigins     map[string]bool
+	logger             *slog.Logger
+	pendingReply       []byte
 }
 
 func newServer(cfg relay.Config, projectDir string, shared relay.SharedRoot) (*server, error) {
@@ -32,24 +36,63 @@ func newServer(cfg relay.Config, projectDir string, shared relay.SharedRoot) (*s
 	if err != nil {
 		return nil, err
 	}
-	upstreams, err := newUpstreams(cfg.Server.Upstream)
+	s, err := newRouter(cfg, projectDir, shared)
+	if err != nil {
+		return nil, err
+	}
+	s.requests, s.responses = requests, logs.Responses
+	s.logger.Info("project queue opened", "shared_dir", shared.Host, "encrypted", logs.Encrypted())
+	return s, nil
+}
+
+func newRouter(cfg relay.Config, projectDir string, shared relay.SharedRoot) (*server, error) {
+	separator, err := relay.ParseNamespaceSeparator(cfg.Server.NamespaceSeparator)
+	if err != nil {
+		return nil, err
+	}
+	backends, err := cfg.Server.EffectiveBackends()
+	if err != nil {
+		return nil, err
+	}
+	routes, err := newUpstreams(backends)
 	if err != nil {
 		return nil, err
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.Logging.Level})).
 		With("project", filepath.Base(projectDir))
-	commands, err := command.NewRunner(shared, projectDir, cfg.Server.Command, logger)
-	if err != nil {
-		return nil, err
+	s := &server{
+		namespaceSeparator: separator,
+		backends:           routes,
+		connectOrigins:     make(map[string]bool), logger: logger,
 	}
-	logger.Info("project queue opened", "shared_dir", shared.Host, "encrypted", logs.Encrypted())
-	return &server{
-		requests:  requests,
-		responses: logs.Responses,
-		commands:  commands,
-		upstreams: upstreams,
-		logger:    logger,
-	}, nil
+	for name, backend := range backends {
+		if backend.URL == "" {
+			runner, err := command.NewRunner(shared, projectDir, backend.CommandConfig, logger.With("backend", name))
+			if err != nil {
+				s.close()
+				return nil, err
+			}
+			s.backends[name] = backendRoute{command: runner}
+			continue
+		}
+		u, _ := url.Parse(backend.URL)
+		if u.Scheme == "https" {
+			port := u.Port()
+			if port == "" {
+				port = "443"
+			}
+			s.connectOrigins[net.JoinHostPort(strings.ToLower(u.Hostname()), port)] = true
+		}
+	}
+	return s, nil
+}
+
+func (s *server) close() {
+	for _, backend := range s.backends {
+		if backend.command != nil {
+			backend.command.Close()
+		}
+	}
 }
 
 func (s *server) serve(ctx context.Context, interval time.Duration) {
@@ -102,16 +145,25 @@ func (s *server) handle(ctx context.Context, line []byte) *relay.Response {
 	switch request.Method {
 	case "tools/call":
 		response = s.callTool(ctx, request, line)
-	case "vtools/cmd/exec":
-		result, rpcErr := s.commands.Execute(ctx, request)
-		response.Error = rpcErr
-		if rpcErr == nil {
-			var err error
-			response.Result, err = json.Marshal(result)
-			if err != nil {
-				response.Error = &relay.RPCError{Code: -32603, Message: "internal error"}
+	case "tools/list":
+		response = s.listTools(ctx, request)
+	case "initialize":
+		version := "2025-11-25"
+		var params struct{ ProtocolVersion string }
+		if json.Unmarshal(request.Params, &params) == nil {
+			switch params.ProtocolVersion {
+			case "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25":
+				version = params.ProtocolVersion
 			}
 		}
+		response = resultResponse(request.ID, map[string]any{
+			"protocolVersion": version, "serverInfo": map[string]string{"name": "mcp-relay", "version": "1.0.0"},
+			"capabilities": map[string]any{"tools": map[string]any{}},
+		})
+	case "ping":
+		response = resultResponse(request.ID, map[string]any{})
+	case "notifications/initialized":
+		return nil
 	default:
 		response.Error = &relay.RPCError{Code: -32601, Message: "method not found"}
 	}

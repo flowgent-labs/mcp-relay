@@ -25,7 +25,7 @@ func TestServerUnknownMethodAndOffsetRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.commands.Close()
+	defer s.close()
 
 	// Force an append failure and verify that the request remains uncommitted.
 	responsePath := filepath.Join(root, queue.Responses)
@@ -49,7 +49,7 @@ func TestServerUnknownMethodAndOffsetRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restarted.commands.Close()
+	defer restarted.close()
 	if err := restarted.consume(context.Background()); err != nil {
 		t.Fatal(err)
 	}

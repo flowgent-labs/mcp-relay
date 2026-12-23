@@ -21,7 +21,7 @@ MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名�
 | `mcp-relay-proxy` | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
 | `mcp-relay-server` | 发现配置的邮箱和直接子项目的对应邮箱，为每条活跃队列维护一个 worker，并发布响应和产物。 |
 
-宿主机项目或包含多个仓库的父目录挂载为 VM 的 `/workspace`。Proxy 在该目录写入 `.cache/app.log`，server 读取宿主机对应文件，并在同一队列目录写入 `app.out`。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.default.yaml)
+宿主机项目或包含多个仓库的父目录挂载为 VM 的 `/workspace`。Proxy 在该目录写入 `.cache/app.log`，server 读取宿主机对应文件，并在同一队列目录写入 `app.out`。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.yaml)
 
 ### 2. 文件传输
 
@@ -40,10 +40,13 @@ MCPFather 将虚拟工具配置为 `kind: command`，并向 relay 的 HTTP 入�
 
 ```json
 {
-  "jsonrpc": "2.0", "id": "cmd-001", "method": "vtools/cmd/exec",
+  "jsonrpc": "2.0", "id": "cmd-001", "method": "tools/call",
   "params": {
-    "shell": "bash", "command": "echo", "args": ["relay ready"],
-    "output": {"mode": "file", "path": "report.txt"}
+    "name": "command-exec__report",
+    "arguments": {
+      "shell": "bash", "command": "printf", "args": ["relay ready\n"],
+      "output": {"mode": "file", "path": "report.txt"}
+    }
   }
 }
 ```
@@ -53,19 +56,19 @@ MCPFather 将虚拟工具配置为 `kind: command`，并向 relay 的 HTTP 入�
 ```json
 {
   "jsonrpc": "2.0", "id": "cmd-001",
-  "result": {"exit_code": 0, "stderr": "", "artifact": {
+  "result": {"content": [], "structuredContent": {"exit_code": 0, "stderr": "", "artifact": {
     "host_path": "/srv/projects/.cache/artifacts/cmd-001_20261220T142300041+00:00.txt",
     "vm_path": "/workspace/.cache/artifacts/cmd-001_20261220T142300041+00:00.txt",
     "line_count": 1, "size_bytes": 12, "truncated": false, "next_cursor": null
-  }}
+  }}}
 }
 ```
 
-Proxy 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.artifact.vm_path`。Inline 模式同时返回有限的 stdout 和 stderr。命令执行失败时使用 `error.data`，可发布的部分输出也会附带产物路径。
+Proxy 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.structuredContent.artifact.vm_path`。Inline 模式同时返回有限的 stdout 和 stderr。命令执行失败时使用 `error.data`，可发布的部分输出也会附带产物路径。
 
 ### 4. 上游 MCP 路由
 
-`tools/call` 通过 `params._meta.upstream` 精确匹配已配置的上游名。缺失或未知名称返回 `-32602`。Server 按项目和上游分别维护 MCP 会话，默认开启 `strip_meta`，转发前移除路由字段。 [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+The relay resolves the first `__` prefix in `params.name` using its configured backend table. See the [English routing specification](MCP-Relay-Whitepaper.md#core-request-flow).
 
 ## 安全考虑
 

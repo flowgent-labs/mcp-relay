@@ -10,7 +10,7 @@ MCP Relay bridges a VM-based MCP server to host commands and named MCP upstreams
 
 - **Shared-directory transport** carries JSON-RPC over per-project queues with persistent offsets.
 - **Host command execution** runs allowlisted programs and publishes merged stdout and stderr as a VM-readable artifact.
-- **MCP routing** selects a named upstream by `params._meta.upstream`.
+- **MCP routing** selects a named upstream by the first namespace prefix in `params.name`.
 - **Multi-project support** runs one host service for multiple VM projects.
 
 ## Architecture
@@ -28,7 +28,7 @@ MCP Relay bridges a VM-based MCP server to host commands and named MCP upstreams
 
 ### Configure and run
 
-The defaults use `queue.mbox_vm_path: "/workspace/.cache"` and `queue.mbox_host_path: 'C:\workspace\my-projects\.cache'`. Both paths identify the mailbox directory itself. Mount the host workspace `C:\workspace\my-projects` at `/workspace`. The server discovers the corresponding mailboxes in that workspace and its direct children, writes each `app.out` beside its `app.log`, and stores command output once under the active mailbox's `artifacts/` directory. `artifact.host_path` and `artifact.vm_path` refer to that same file. [Shared default configuration](config/relay.default.yaml)
+The defaults use `relayer.transport.file.mbox_vm_path: "/workspace/.cache"` and `relayer.transport.file.mbox_host_path: 'C:\workspace\my-projects\.cache'`. Both paths identify the mailbox directory itself. Mount the host workspace `C:\workspace\my-projects` at `/workspace`. The server discovers the corresponding mailboxes in that workspace and its direct children, writes each `app.out` beside its `app.log`, and stores command output once under the active mailbox's `artifacts/` directory. `artifact.host_path` and `artifact.vm_path` refer to that same file. [Shared default configuration](config/relay.yaml)
 
 The host creates `.git/objects/k/relay.queue-key` inside `mbox_host_path`. On upgrade it reuses an existing key from the old workspace location. The proxy reads the key inside `mbox_vm_path`. A configured `queue.encrypt_key` takes precedence over `MCP_RELAY_QUEUE_KEY`; either skips key file creation and must match on both sides. Use an explicit shared key if the VM mounts only a child directory. When upgrading a queue that used another key or plaintext, stop both processes and archive the four queue files before starting a fresh queue.
 
@@ -46,9 +46,21 @@ go run ./pkg/proxy -config relay.yaml
 
 Point MCPFather at `http://127.0.0.1:8080/` inside the VM. The whitepaper includes a [command request and artifact response](docs/architecture/MCP-Relay-Whitepaper.md#3-mcpfather-command-request).
 
+### Route MCP tools
+
+MCPFather or another MCP client sends `tools/call` with a name such as `sonarqube__issues`. Relay Server consumes the first prefix, looks it up in `relayer.server.backends`, and passes the remaining name to the configured backend. Additional Relay hops have their own backend prefixes. An unknown namespace returns JSON-RPC `-32602`. Protocol metadata accompanies the call. Endpoints and credentials are resolved from configuration.
+
+Set `relayer.server.namespace_separator` to `"__"` (the default) or `"_"`. The setting applies to both tool discovery and dispatch. Match it with MCPFather's `namespace_separator` along each namespaced route. The server splits on the first separator and preserves the rest of the tool name.
+
+Set `relayer.transport.type: file` for a Proxy and Server sharing a mailbox. The proxy queues the full JSON-RPC body and correlates the response by ID. Set `relayer.transport.type: direct` and `relayer.server.listen` to run a standalone MCP Relay server. In direct mode, an optional Proxy can be configured with `relayer.transport.direct.server_endpoint`; its standard CONNECT path allows HTTPS authorities declared in the host backend table.
+
+The loader accepts legacy `queue`, `server.upstream`, and `server.command`. A matching canonical backend takes precedence. Protocol calls must use namespaced `tools/call`. Both binaries default to `relay.yaml` in their working directories. [Core request flow and interoperability](docs/architecture.md)
+
 ### Command permissions
 
-Use `server.command.permissions` to configure Claude Code-style rules such as `Bash(go *)`, `PowerShell(Get-Content *)` and `WinDOS(kubectl *)`. Deny rules take priority, and requests that require approval are refused by the unattended server. The server passes literal argv and runs commands with the host account's permissions. Existing configs must replace `allow_commands` with `permissions.allow`. [Default configuration](config/relay.default.yaml)
+A local command backend owns an execution boundary. The `tools/call` name selects it, and the rendered executable and argv are supplied under `params.arguments`. Legacy `server.command` normalizes to the `command-exec` backend.
+
+Use `relayer.server.backends.<name>.permissions` to configure Claude Code-style rules such as `Bash(go *)`, `PowerShell(Get-Content *)` and `WinDOS(kubectl *)`. Deny rules take priority, and requests that require approval are refused by the unattended server. The server passes literal argv and runs commands with the host account's permissions. Existing configs must replace `allow_commands` with `permissions.allow`. [Default configuration](config/relay.yaml)
 
 The matcher supports `Read` and `WebFetch` rules for structured inputs. Relay checks explicit file operands of recognized readers against `Read` rules. Programs control their own filesystem and network access, and upstream MCP routing uses its configured endpoint.
 

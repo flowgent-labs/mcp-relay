@@ -11,19 +11,83 @@ import (
 )
 
 func TestExampleMatchesBuiltInDefaults(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "config", "relay.default.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var example, defaults Config
-	if err := decodeConfig(data, &example); err != nil {
+	if err := LoadConfig(filepath.Join("..", "..", "config", "relay.yaml"), "", &example); err != nil {
 		t.Fatal(err)
 	}
 	if err := LoadConfig("", filepath.Join(t.TempDir(), DefaultConfigPath), &defaults); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(example, defaults) {
-		t.Fatalf("YAML example: %+v; built-in defaults: %+v", example, defaults)
+	got, err := example.Server.EffectiveBackends()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := defaults.Server.EffectiveBackends()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) || example.Queue != defaults.Queue || example.Proxy != defaults.Proxy || example.Logging != defaults.Logging {
+		t.Fatalf("YAML example does not preserve built-in routes or transport defaults")
+	}
+}
+
+func TestCanonicalBackendsWinOverLegacyEntries(t *testing.T) {
+	const config = `
+server:
+  upstream:
+    sonar:
+      url: https://old.example/mcp
+relayer:
+  transport:
+    type: direct
+  server:
+    listen: "127.0.0.1:8081"
+    backends:
+      sonar:
+        endpoint: https://new.example/mcp
+        auth:
+          header: X-Test
+          env: TEST_RELAY_TOKEN
+      west:
+        kind: relay
+        endpoint: https://relay.example/mcp
+      exec:
+        kind: command
+        allow_executables: [make]
+        prefix_envs: [KUBE_]
+`
+	var cfg Config
+	if err := decodeConfig([]byte(config), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := finalizeConfig(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := cfg.Server.EffectiveBackends()
+	if err != nil || routes["sonar"].URL != "https://new.example/mcp" || routes["sonar"].AuthHeader != "X-Test" ||
+		routes["west"].Kind != "relay" || !reflect.DeepEqual(routes["exec"].Permissions.PrefixEnvs, []string{"KUBE_"}) ||
+		cfg.Server.Listen != "127.0.0.1:8081" {
+		t.Fatalf("unexpected effective backends: %+v (%v)", routes, err)
+	}
+}
+
+func TestNamespaceSeparatorValidation(t *testing.T) {
+	for _, tt := range []struct {
+		separator, backend string
+		valid              bool
+	}{
+		{"", "team_west", true},
+		{"_", "team-west", true},
+		{"_", "team_west", false},
+		{"__", "team__west", false},
+		{"/", "team-west", false},
+	} {
+		config := ServerConfig{NamespaceSeparator: tt.separator, Backends: map[string]BackendConfig{
+			tt.backend: {UpstreamEndpoint: UpstreamEndpoint{URL: "https://example.com/mcp"}},
+		}}
+		if _, err := config.EffectiveBackends(); (err == nil) != tt.valid {
+			t.Errorf("separator %q with backend %q: %v", tt.separator, tt.backend, err)
+		}
 	}
 }
 

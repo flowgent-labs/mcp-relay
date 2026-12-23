@@ -25,10 +25,29 @@ const (
 )
 
 type Config struct {
-	Queue   QueueConfig   `json:"queue"`
-	Proxy   ProxyConfig   `json:"proxy"`
-	Server  ServerConfig  `json:"server"`
-	Logging LoggingConfig `json:"logging"`
+	Queue   QueueConfig    `json:"queue"`
+	Proxy   ProxyConfig    `json:"proxy"`
+	Server  ServerConfig   `json:"server"`
+	Logging LoggingConfig  `json:"logging"`
+	Relayer *RelayerConfig `json:"relayer,omitempty"`
+}
+
+type RelayerConfig struct {
+	Transport RelayTransportConfig `json:"transport"`
+	Proxy     ProxyConfig          `json:"proxy"`
+	Server    ServerConfig         `json:"server"`
+}
+
+type RelayTransportConfig struct {
+	Type   string            `json:"type"`
+	File   *QueueConfig      `json:"file"`
+	Direct RelayDirectConfig `json:"direct"`
+}
+
+type RelayDirectConfig struct {
+	ServerEndpoint string   `json:"server_endpoint"`
+	Timeout        Duration `json:"timeout"`
+	PollInterval   Duration `json:"poll_interval"`
 }
 
 type LoggingConfig struct {
@@ -44,14 +63,19 @@ type QueueConfig struct {
 }
 
 type ProxyConfig struct {
-	Listen       string   `json:"listen"`
-	Timeout      Duration `json:"timeout"`
-	PollInterval Duration `json:"poll_interval"`
+	Listen         string   `json:"listen"`
+	ServerEndpoint string   `json:"server_endpoint"`
+	Timeout        Duration `json:"timeout"`
+	PollInterval   Duration `json:"poll_interval"`
 }
 
 type ServerConfig struct {
-	Upstream UpstreamConfig `json:"upstream"`
-	Command  CommandConfig  `json:"command"`
+	NamespaceSeparator string                   `json:"namespace_separator"`
+	Listen             string                   `json:"listen"`
+	Upstream           UpstreamConfig           `json:"upstream"`
+	Command            CommandConfig            `json:"command"`
+	Backends           map[string]BackendConfig `json:"backends"`
+	effectiveBackends  map[string]BackendConfig
 }
 
 type UpstreamConfig struct {
@@ -62,17 +86,24 @@ type UpstreamConfig struct {
 
 type UpstreamEndpoint struct {
 	URL        string `json:"url"`
+	Endpoint   string `json:"endpoint"`
 	AuthHeader string `json:"auth_header"`
 	AuthEnv    string `json:"auth_env"`
 	AuthValue  string `json:"auth_value"`
 	StripMeta  *bool  `json:"strip_meta"`
+	Auth       struct {
+		Header string `json:"header"`
+		Env    string `json:"env"`
+		Value  string `json:"value"`
+	} `json:"auth"`
 }
 
 type CommandConfig struct {
-	Permissions  permission.Config   `json:"permissions"`
-	AllowedFlags map[string][]string `json:"allowed_flags"`
-	Timeout      Duration            `json:"timeout"`
-	FileMaxBytes int64               `json:"file_max_bytes"`
+	AllowExecutables []string            `json:"allow_executables"`
+	Permissions      permission.Config   `json:"permissions"`
+	AllowedFlags     map[string][]string `json:"allowed_flags"`
+	Timeout          Duration            `json:"timeout"`
+	FileMaxBytes     int64               `json:"file_max_bytes"`
 }
 
 // CommandPolicy holds the defensive defaults for an executable.
@@ -165,6 +196,18 @@ func applyConfigDefault(cfg any) {
 			c.StripMeta = &strip
 		}
 	case *UpstreamEndpoint:
+		if c.URL == "" {
+			c.URL = c.Endpoint
+		}
+		if c.AuthHeader == "" {
+			c.AuthHeader = c.Auth.Header
+		}
+		if c.AuthEnv == "" {
+			c.AuthEnv = c.Auth.Env
+		}
+		if c.AuthValue == "" {
+			c.AuthValue = c.Auth.Value
+		}
 		if c.AuthHeader == "" {
 			c.AuthHeader = "Authorization"
 		}
@@ -177,6 +220,14 @@ func applyConfigDefault(cfg any) {
 		}
 		if c.Permissions.PrefixEnvs == nil {
 			c.Permissions.PrefixEnvs = []string{"KUBE_", "KUBECONFIG"}
+		}
+		if c.Permissions.Allow == nil && c.AllowExecutables != nil {
+			c.Permissions.Allow = make([]string, 0, len(c.AllowExecutables)*3)
+			for _, executable := range c.AllowExecutables {
+				for _, shell := range []string{"Bash", "PowerShell", "WinDOS"} {
+					c.Permissions.Allow = append(c.Permissions.Allow, shell+"("+executable+" *)")
+				}
+			}
 		}
 		if c.Permissions.Allow == nil {
 			c.Permissions.Allow = []string{
@@ -296,10 +347,18 @@ func LoadConfig(path, defaultPath string, cfg any) error {
 }
 
 func finalizeConfig(cfg any) error {
+	if c, ok := cfg.(*Config); ok {
+		if err := c.applyRelayer(); err != nil {
+			return err
+		}
+		backends, err := c.Server.EffectiveBackends()
+		if err != nil {
+			return err
+		}
+		c.Server.effectiveBackends = backends
+	}
 	applyConfigDefault(cfg)
 	switch c := cfg.(type) {
-	case *Config:
-		return validateCommandPermissions(c.Server.Command)
 	case *CommandConfig:
 		return validateCommandPermissions(*c)
 	default:

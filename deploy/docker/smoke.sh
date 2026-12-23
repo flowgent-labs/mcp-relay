@@ -70,11 +70,11 @@ for ((attempt = 0; attempt < 100; attempt++)); do
   sleep 0.1
 done
 
-payload='{"jsonrpc":"2.0","id":"smoke","method":"vtools/cmd/exec","params":{"shell":"bash","command":"cat","args":["input.txt"]}}'
+payload='{"jsonrpc":"2.0","id":"smoke","method":"tools/call","params":{"name":"command-exec__cat","arguments":{"shell":"bash","command":"cat","args":["input.txt"]}}}'
 response=$(curl --fail-with-body --silent --show-error --max-time 12 -H 'Content-Type: application/json' -d "$payload" "$url")
-jq -e '.id == "smoke" and .result.exit_code == 0 and .result.stdout == "relay smoke test\n"
-  and (.result.artifact.host_path | startswith("/projects/test-project/.cache/artifacts/"))
-  and (.result.artifact.vm_path | startswith("/workspace/.cache/artifacts/"))' <<<"$response" >/dev/null
+jq -e '.id == "smoke" and .result.structuredContent.exit_code == 0 and .result.structuredContent.stdout == "relay smoke test\n"
+  and (.result.structuredContent.artifact.host_path | startswith("/projects/test-project/.cache/artifacts/"))
+  and (.result.structuredContent.artifact.vm_path | startswith("/workspace/.cache/artifacts/"))' <<<"$response" >/dev/null
 test -s "$mailbox/.git/objects/k/relay.queue-key"
 
 assert_no_stray_output() {
@@ -90,7 +90,7 @@ assert_no_stray_output() {
 }
 
 # Exercise the same file-mode logging read request as the generated download tool.
-payload='{"jsonrpc":"2.0","id":"gcp-log-download","method":"vtools/cmd/exec","params":{"shell":"bash","command":"gcloud","args":["logging","read","--project=relay-smoke","--limit=1","--format=json","--quiet","--","timestamp >= 2026-12-22T00:00:00Z"],"output":{"mode":"file"}}}'
+payload='{"jsonrpc":"2.0","id":"gcp-log-download","method":"tools/call","params":{"name":"command-exec__gcp_log_download","arguments":{"shell":"bash","command":"gcloud","args":["logging","read","--project=relay-smoke","--limit=1","--format=json","--quiet","--","timestamp >= 2026-12-22T00:00:00Z"],"output":{"mode":"file"}}}}'
 curl --fail-with-body --silent --show-error --max-time 22 -H 'Content-Type: application/json' -d "$payload" "$url" >"$work/download.json" &
 request_pid=$!
 for ((attempt = 0; attempt < 100; attempt++)); do
@@ -108,9 +108,9 @@ printf 'Staging artifact: host=%s/%s vm=%s\n' "$host_artifacts" "${staging[0]##*
 touch "$work/fixtures/release-log"
 wait "$request_pid"
 request_pid=""
-jq -e '.id == "gcp-log-download" and .result.exit_code == 0' "$work/download.json" >/dev/null
-host_path=$(jq -er '.result.artifact.host_path' "$work/download.json")
-vm_path=$(jq -er '.result.artifact.vm_path' "$work/download.json")
+jq -e '.id == "gcp-log-download" and .result.structuredContent.exit_code == 0' "$work/download.json" >/dev/null
+host_path=$(jq -er '.result.structuredContent.artifact.host_path' "$work/download.json")
+vm_path=$(jq -er '.result.structuredContent.artifact.vm_path' "$work/download.json")
 name=${host_path##*/}
 [[ "$name" == gcp-log-download_*.log ]]
 test "$host_path" = "$host_artifacts/$name"

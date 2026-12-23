@@ -107,7 +107,7 @@ func scanProjects(ctx context.Context, cfg relay.Config, workers map[string]proj
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			defer s.commands.Close()
+			defer s.close()
 			s.serve(workerCtx, time.Duration(cfg.Queue.PollInterval))
 		}()
 		workers[projectDir] = projectWorker{directory: info, cancel: cancel, done: done}

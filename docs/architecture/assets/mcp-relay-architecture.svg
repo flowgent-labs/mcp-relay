@@ -67,7 +67,7 @@
   <text x="704" y="422" class="detail">tools/call</text>
   <rect x="902" y="379" width="190" height="56" rx="8" class="card"/>
   <text x="918" y="402" class="label">Allowed host command</text>
-  <text x="918" y="422" class="detail">vtools/cmd/exec</text>
+  <text x="918" y="422" class="detail">tools/call</text>
   <path d="M997 435v15" class="arrow"/>
 
   <rect x="902" y="454" width="190" height="48" rx="8" class="card"/>

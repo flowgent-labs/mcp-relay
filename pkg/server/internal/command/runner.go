@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -120,6 +121,11 @@ func (r *Runner) Execute(ctx context.Context, request relay.Request) (value any,
 		return nil, commandError(err.Error(), "permission_denied", inlineResult{ExitCode: -1})
 	}
 	name := strings.ToLower(commandName(target))
+	if r.cfg.AllowExecutables != nil && !slices.ContainsFunc(r.cfg.AllowExecutables, func(allowed string) bool {
+		return strings.EqualFold(allowed, name)
+	}) {
+		return nil, commandError("executable is outside the backend allowlist", "permission_denied", inlineResult{ExitCode: -1})
+	}
 	policy := relay.DefaultCommandPolicy(name)
 	if flags, configured := r.cfg.AllowedFlags[name]; configured {
 		policy.Flags = flags

@@ -267,7 +267,7 @@ func TestCloudLoggingReadUsesExecutableAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, rpcErr := runner.Execute(t.Context(), relay.Request{ID: json.RawMessage(`"logging-read"`), Method: "vtools/cmd/exec", Params: wire})
+	result, rpcErr := runner.Execute(t.Context(), relay.Request{ID: json.RawMessage(`"logging-read"`), Method: "tools/call", Params: wire})
 	if got, ok := result.(inlineResult); !ok || rpcErr != nil || got.ExitCode != 0 || got.Stdout != strings.Join(args, "\n")+"\n" {
 		t.Fatalf("expected fixture to receive unchanged argv, got %+v, error %v", result, rpcErr)
 	}
@@ -725,7 +725,7 @@ func commandParams(t *testing.T, command, mode string, output any, extra ...stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	return relay.Request{ID: json.RawMessage(`"cmd-test"`), Method: "vtools/cmd/exec", Params: p}
+	return relay.Request{ID: json.RawMessage(`"cmd-test"`), Method: "tools/call", Params: p}
 }
 
 func expectCommandError(t *testing.T, result any, rpcErr *relay.RPCError, reason string) {
