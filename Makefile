@@ -14,22 +14,22 @@ EXE = $(if $(filter windows,$(GOOS)),.exe)
 
 IMAGE_PREFIX ?= mcp-relay
 IMAGE_TAG ?= dev
-PROXY_IMAGE ?= $(IMAGE_PREFIX)-proxy:$(IMAGE_TAG)
+BRIDGE_IMAGE ?= $(IMAGE_PREFIX)-bridge:$(IMAGE_TAG)
 SERVER_IMAGE ?= $(IMAGE_PREFIX)-server:$(IMAGE_TAG)
 
 help:
 	@printf '%s\n' \
-		'  make build        Build proxy and server for GOOS/GOARCH' \
+		'  make build        Build bridge and server for GOOS/GOARCH' \
 		'  make build-all    Build both for Linux, macOS, and Windows' \
 		'  make install      Install both programs with go install' \
 		'  make test-ut      Run Go tests and vet across all modules' \
 		'  make test-it      Run the Docker smoke test with local images' \
-		'  make build-image  Build the local proxy and server images' \
+		'  make build-image  Build the local bridge and server images' \
 		'  make clean        Remove binaries under bin/'
 
 build:
 	@mkdir -p "$(BIN_DIR)"
-	GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(BUILD_FLAGS) -o "$(BIN_DIR)/mcp-relay-proxy$(EXE)" ./pkg/bridge
+	GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(BUILD_FLAGS) -o "$(BIN_DIR)/mcp-relay-bridge$(EXE)" ./pkg/bridge
 	GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(BUILD_FLAGS) -o "$(BIN_DIR)/mcp-relay-server$(EXE)" ./pkg/relay/server
 
 build-all:
@@ -45,11 +45,11 @@ test-ut:
 	$(GO) vet $(GO_PACKAGES)
 
 build-image:
-	docker build -f deploy/docker/Dockerfile --target proxy -t "$(PROXY_IMAGE)" .
+	docker build -f deploy/docker/Dockerfile --target bridge -t "$(BRIDGE_IMAGE)" .
 	docker build -f deploy/docker/Dockerfile --target server -t "$(SERVER_IMAGE)" .
 
 test-it:
-	bash deploy/docker/smoke.sh "$(PROXY_IMAGE)" "$(SERVER_IMAGE)"
+	bash deploy/docker/smoke.sh "$(BRIDGE_IMAGE)" "$(SERVER_IMAGE)"
 
 clean:
 	rm -rf -- ./bin

@@ -17,22 +17,22 @@ MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名�
 
 | 角色 | 职责 |
 | --- | --- |
-| MCPFather | 接收 OpenCode 等客户端的工具调用，将虚拟工具请求转发给 proxy，并可将返回的产物复制到自己的工作目录。 |
-| `mcp-relay-proxy`（文件 Bridge） | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
+| MCPFather | 接收 OpenCode 等客户端的工具调用，将虚拟工具请求转发给 Bridge，并可将返回的产物复制到自己的工作目录。 |
+| `mcp-relay-bridge`（文件 Bridge） | 接收 HTTP 上的 JSON-RPC 2.0 请求，将请求追加到队列并按 ID 返回响应。 |
 | `mcp-relay-server` | 发现配置的邮箱和直接子项目的对应邮箱，为每条活跃队列维护一个 worker，并发布响应和产物。 |
 
-宿主机项目或包含多个仓库的父目录挂载为 VM 的 `/workspace`。Proxy 在该目录写入 `.cache/app.log`，server 读取宿主机对应文件，并在同一队列目录写入 `app.out`。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.yaml)
+宿主机项目或包含多个仓库的父目录挂载为 VM 的 `/workspace`。Bridge 在该目录写入 `.cache/app.log`，server 读取宿主机对应文件，并在同一队列目录写入 `app.out`。两端读取同一份 `relay.yaml`。 [默认配置](../../config/relay.yaml)
 
 ### 2. 文件传输
 
 | `.cache/` 下的文件 | 用途 |
 | --- | --- |
-| `app.log` | Proxy 追加写入的请求记录 |
+| `app.log` | Bridge 追加写入的请求记录 |
 | `app.out` | Server 追加写入的响应记录 |
 | `app.idx` | Server 的请求字节偏移 |
-| `app.out.idx` | Proxy 的响应字节偏移 |
+| `app.out.idx` | Bridge 的响应字节偏移 |
 
-请求和响应分别推进。Worker 按项目内队列顺序处理，写完响应后才提交请求偏移。读取端等到完整换行后推进。提交前崩溃可能重放有副作用的命令。Proxy 等待超时返回 HTTP 504 和 JSON-RPC 错误 `-32000`。
+请求和响应分别推进。Worker 按项目内队列顺序处理，写完响应后才提交请求偏移。读取端等到完整换行后推进。提交前崩溃可能重放有副作用的命令。Bridge 等待超时返回 HTTP 504 和 JSON-RPC 错误 `-32000`。
 
 ### 3. MCPFather 命令报文
 
@@ -64,7 +64,7 @@ MCPFather 将虚拟工具配置为 `kind: command`，并向 relay 的 HTTP 入�
 }
 ```
 
-Proxy 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.structuredContent.artifact.vm_path`。Inline 模式同时返回有限的 stdout 和 stderr。命令执行失败时使用 `error.data`，可发布的部分输出也会附带产物路径。
+Bridge 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.structuredContent.artifact.vm_path`。Inline 模式同时返回有限的 stdout 和 stderr。命令执行失败时使用 `error.data`，可发布的部分输出也会附带产物路径。
 
 ### 4. 上游 MCP 路由
 
@@ -72,7 +72,7 @@ Relay 按 `relayer.namespace_separator` 拆分 `params.name` 的首个前缀，�
 
 ## 安全考虑
 
-限制共享目录的访问权限，并将 proxy 监听在可信入口。白名单程序以宿主机账号权限运行。默认队列密钥保存在共享邮箱的 `.git/objects/k/relay.queue-key`。如需隔离队列和密钥的访问权限，单独配置共享密钥。产物文件依赖文件系统权限。
+限制共享目录的访问权限，并将 Bridge 监听在可信入口。白名单程序以宿主机账号权限运行。默认队列密钥保存在共享邮箱的 `.git/objects/k/relay.queue-key`。如需隔离队列和密钥的访问权限，单独配置共享密钥。产物文件依赖文件系统权限。
 
 ## 参考实现与验证
 

@@ -1,4 +1,4 @@
-module mcp-relay-proxy
+module mcp-relay-bridge
 
 go 1.25.0
 

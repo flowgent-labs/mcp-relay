@@ -38,7 +38,7 @@ Run on the host from the source checkout.
 go run ./pkg/relay/server -config relay.yaml
 ```
 
-Run the file Bridge in the VM from its source checkout. The Bridge retains the `mcp-relay-proxy` binary name.
+Run the file Bridge in the VM from its source checkout.
 
 ```sh
 go run ./pkg/bridge -config relay.yaml
@@ -102,13 +102,13 @@ make test-ut
 make build-image && make test-it
 ```
 
-`make build` writes both binaries to `bin/<os>-<arch>/`. Use `make build-all` for Linux, macOS, and Windows builds. The integration target requires Docker, Bash, curl, and jq. Use `PROXY_IMAGE` and `SERVER_IMAGE` to test images already loaded locally.
+`make build` writes both binaries to `bin/<os>-<arch>/`. Use `make build-all` for Linux, macOS, and Windows builds. The integration target requires Docker, Bash, curl, and jq. Use `BRIDGE_IMAGE` and `SERVER_IMAGE` to test images already loaded locally.
 
 ## Deployment
 
 | Artifact | Reference |
 | --- | --- |
-| Proxy image | `ghcr.io/flowgent-labs/mcp-relay-proxy:<version>` |
+| Bridge image | `ghcr.io/flowgent-labs/mcp-relay-bridge:<version>` |
 | Server image | `ghcr.io/flowgent-labs/mcp-relay-server:<version>` |
 | Helm chart | `oci://ghcr.io/flowgent-labs/mcp-relay-charts` with `--version <version>` |
 

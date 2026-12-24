@@ -7,7 +7,7 @@
 
 ## Abstract and Motivation
 
-MCP Relay lets a VM-based MCP server use approved host tools and named MCP upstreams across a project directory mount. A proxy handles HTTP and a host server handles execution. A single host server can discover multiple projects and process each project's queue independently.
+MCP Relay lets a VM-based MCP server use approved host tools and named MCP upstreams across a project directory mount. The Bridge handles HTTP and a host server handles execution. A single host server can discover multiple projects and process each project's queue independently.
 
 ## Specification
 
@@ -17,22 +17,22 @@ MCP Relay lets a VM-based MCP server use approved host tools and named MCP upstr
 
 | Role | Responsibility |
 | --- | --- |
-| MCPFather | Receives tool calls from clients such as OpenCode and forwards virtual-tool requests to the proxy. It can copy a returned artifact into its working directory. |
-| `mcp-relay-proxy` (file Bridge) | Receives JSON-RPC 2.0 over HTTP, appends requests to the queue, and returns responses matched by ID. |
+| MCPFather | Receives tool calls from clients such as OpenCode and forwards virtual-tool requests to the Bridge. It can copy a returned artifact into its working directory. |
+| `mcp-relay-bridge` (file Bridge) | Receives JSON-RPC 2.0 over HTTP, appends requests to the queue, and returns responses matched by ID. |
 | `mcp-relay-server` | Discovers the configured mailbox and corresponding mailboxes in direct child projects, runs one worker per active queue, and publishes responses and artifacts. |
 
-A host project or shared parent directory is mounted at `/workspace` in its VM. The proxy writes `.cache/app.log` in that directory. The server reads the corresponding host queue and writes `app.out` next to it. Both processes can load the same `relay.yaml` in file mode. [Default configuration](../../config/relay.yaml)
+A host project or shared parent directory is mounted at `/workspace` in its VM. The Bridge writes `.cache/app.log` in that directory. The server reads the corresponding host queue and writes `app.out` next to it. Both processes can load the same `relay.yaml` in file mode. [Default configuration](../../config/relay.yaml)
 
 ### 2. File transport
 
 | File under `.cache/` | Purpose |
 | --- | --- |
-| `app.log` | Append-only request records written by the proxy |
+| `app.log` | Append-only request records written by the Bridge |
 | `app.out` | Append-only response records written by the server |
 | `app.idx` | Server request byte offset |
-| `app.out.idx` | Proxy response byte offset |
+| `app.out.idx` | Bridge response byte offset |
 
-The two directions advance independently. Workers handle each project in queue order and commit its request offset after writing the response. Readers wait for a newline before advancing. A crash before commit can replay a command with side effects. A proxy wait timeout returns HTTP 504 and JSON-RPC error `-32000`.
+The two directions advance independently. Workers handle each project in queue order and commit its request offset after writing the response. Readers wait for a newline before advancing. A crash before commit can replay a command with side effects. A Bridge wait timeout returns HTTP 504 and JSON-RPC error `-32000`.
 
 ### 3. MCPFather command request
 
@@ -64,7 +64,7 @@ The runner resolves an allowlisted command and passes arguments separately in th
 }
 ```
 
-The proxy returns this response by ID. MCPFather can consume `result.structuredContent.artifact.vm_path` from its VM. Inline mode also returns bounded stdout and stderr. Execution failures use `error.data` and include an artifact when partial output can be published.
+The Bridge returns this response by ID. MCPFather can consume `result.structuredContent.artifact.vm_path` from its VM. Inline mode also returns bounded stdout and stderr. Execution failures use `error.data` and include an artifact when partial output can be published.
 
 ### Core request flow
 
@@ -81,7 +81,7 @@ Relay Server uses named backends in both modes. File transport specializes the r
 
 ## Security Considerations
 
-Restrict access to the shared directory and keep the proxy on a trusted listener. The host account executes allowlisted programs with its own permissions. The default key lives in `.git/objects/k/relay.queue-key` inside the shared mailbox. Use an explicit shared key kept separately when isolating key access from queue access. Artifact files follow filesystem access controls.
+Restrict access to the shared directory and keep the Bridge on a trusted listener. The host account executes allowlisted programs with its own permissions. The default key lives in `.git/objects/k/relay.queue-key` inside the shared mailbox. Use an explicit shared key kept separately when isolating key access from queue access. Artifact files follow filesystem access controls.
 
 ## Reference Implementation and Verification
 

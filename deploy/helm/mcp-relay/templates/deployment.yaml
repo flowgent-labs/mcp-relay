@@ -48,7 +48,7 @@ spec:
             - name: projects
               mountPath: /projects
       containers:
-        {{- range $role := list "proxy" "server" }}
+        {{- range $role := list "bridge" "server" }}
         - name: {{ $role }}
           image: "{{ $.Values.image.repositoryPrefix }}-{{ $role }}:{{ $.Chart.AppVersion }}"
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
@@ -65,7 +65,7 @@ spec:
                   name: {{ . | quote }}
                   key: MCP_RELAY_QUEUE_KEY
           {{- end }}
-          {{- if eq $role "proxy" }}
+          {{- if eq $role "bridge" }}
           ports:
             - name: http
               containerPort: {{ $.Values.service.port }}
@@ -84,7 +84,7 @@ spec:
               mountPath: /config
               readOnly: true
             - name: projects
-              {{- if eq $role "proxy" }}
+              {{- if eq $role "bridge" }}
               mountPath: /workspace
               subPath: {{ $.Values.project | quote }}
               {{- else }}

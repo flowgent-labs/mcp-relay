@@ -21,7 +21,7 @@ func TestBridgeReadsResponsesWhileRequestsRemainInFlight(t *testing.T) {
 		testBridgeDuplex(t, "")
 	})
 	t.Run("encrypted", func(t *testing.T) {
-		testBridgeDuplex(t, "proxy-test-key")
+		testBridgeDuplex(t, "bridge-test-key")
 	})
 }
 

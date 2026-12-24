@@ -119,20 +119,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Push proxy image by digest
-        id: proxy
+      - name: Push bridge image by digest
+        id: bridge
         uses: docker/build-push-action@v6
         with:
           context: .
           file: deploy/docker/Dockerfile
-          target: proxy
+          target: bridge
           platforms: linux/amd64,linux/arm64
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
-          outputs: type=image,name=${{ steps.names.outputs.image_prefix }}-proxy,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
-          cache-from: type=gha,scope=mcp-relay-proxy
-          cache-to: type=gha,mode=max,scope=mcp-relay-proxy,ignore-error=true
+          outputs: type=image,name=${{ steps.names.outputs.image_prefix }}-bridge,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=mcp-relay-bridge
+          cache-to: type=gha,mode=max,scope=mcp-relay-bridge,ignore-error=true
       - name: Push server image by digest
         id: server
         uses: docker/build-push-action@v6
@@ -155,7 +155,7 @@ jobs:
           IMAGE_PREFIX: ${{ steps.names.outputs.image_prefix }}
           DIRTY_TAG: ${{ steps.names.outputs.dirty_tag }}
           CHART_VERSION: ${{ steps.names.outputs.chart_version }}
-          PROXY_DIGEST: ${{ steps.proxy.outputs.digest }}
+          BRIDGE_DIGEST: ${{ steps.bridge.outputs.digest }}
           SERVER_DIGEST: ${{ steps.server.outputs.digest }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

@@ -18,7 +18,7 @@ jq -e --arg head "$HEAD_SHA" --arg source "$SOURCE_SHA" --argjson pr "$PR" --arg
     .pr == $pr and .run_id == $run and .run_attempt == $attempt and
     .dirty_tag == $tag and .chart_version == $chart and
     (.chart_sha256 | test("^[0-9a-f]{64}$")) and
-    ([.images.proxy, .images.server] | all(test("^sha256:[0-9a-f]{64}$")))
+    ([.images.bridge, .images.server] | all(test("^sha256:[0-9a-f]{64}$")))
   ' "$manifest" >/dev/null
 dirty_chart="$chart_name-$dirty_version.tgz"
 chart_sha=$(sha256sum "tested/$dirty_chart" | awk '{print $1}')
@@ -38,7 +38,7 @@ helm package "$work/source/$chart_name" --destination "$work" --version "$VERSIO
 helm lint "$work/$asset"
 helm template mcp-relay "$work/$asset" >"$work/rendered.yaml"
 
-for role in proxy server; do
+for role in bridge server; do
   repo="${image_prefix}-${role}"
   digest=$(jq -r --arg role "$role" '.images[$role]' "$manifest")
   source_ref="$repo@$digest"
@@ -96,7 +96,7 @@ fi
 
 latest=$(git tag --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found++')
 if [[ "$latest" == "$TAG" ]]; then
-  for role in proxy server; do
+  for role in bridge server; do
     repo="${image_prefix}-${role}"
     docker buildx imagetools create --tag "$repo:latest" "$repo:$VERSION"
   done
