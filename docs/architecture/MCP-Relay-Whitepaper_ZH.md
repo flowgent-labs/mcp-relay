@@ -7,7 +7,7 @@
 
 ## 摘要与动机
 
-MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名单命令和命名 MCP 上游。Proxy 负责 HTTP 接入，server 负责宿主机执行。一份 server 可以发现多个项目并独立处理各自的队列。
+MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名单命令和命名 MCP 上游。Bridge 负责 HTTP 接入，server 负责宿主机执行。一份 server 可以发现多个项目并独立处理各自的队列。
 
 ## 接口与实现
 
@@ -36,7 +36,7 @@ MCP Relay 让 VM 内的 MCP 服务通过项目目录挂载调用宿主机白名�
 
 ### 3. MCPFather 命令报文
 
-MCPFather 将虚拟工具配置为 `kind: command`，并向 relay 的 HTTP 入口转发 JSON-RPC 2.0 POST。以下请求使用默认的 `bash` 白名单。
+MCPFather 将虚拟工具配置为 `kind: command`，并向 Relay 的 HTTP 入口转发 JSON-RPC 2.0 POST。以下示例显式允许 `direct-exec` 执行 `printf`。
 
 ```json
 {
@@ -68,7 +68,11 @@ Bridge 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.structu
 
 ### 4. 上游 MCP 路由
 
-Relay 按 `relayer.namespace_separator` 拆分 `params.name` 的首个前缀，从 `relayer.backends` 选择下一跳 Relay、上游 MCP 或本地命令。文件模式下，由 Bridge 跨沙箱传递 JSON-RPC 报文。CONNECT 模式下，宿主机 Relay 在 `relayer.transport.connect.listen` 接收 MCP POST，并为已配置的 HTTPS 目标建立标准 HTTP CONNECT 隧道。 [核心报文流转](MCP-Relay-Whitepaper.md#core-request-flow)
+Relay 按 `relayer.namespace_separator` 拆分 `params.name` 的首个前缀，从 `relayer.backends` 选择下一跳 Relay、上游 MCP 或本地命令。文件模式下，Bridge 通过共享邮箱跨沙箱传递完整请求和响应。CONNECT 模式下，宿主机 Relay 在同一个监听地址接收 MCP Streamable HTTP POST，并为配置允许的 HTTPS 目标建立 HTTP CONNECT 隧道。两种模式都保留原始 JSON-RPC ID。
+
+每一跳只消费一个命名空间。默认用 `__` 分隔，例如 `relay-west__clickhouse__run_query` 到下一跳变为 `clickhouse__run_query`，再由上游接收 `run_query`。需要单下划线时可设置 `relayer.namespace_separator: "_"`。后端名不能包含当前分隔符，也不能以下划线结尾。协议元数据保留在 `_meta` 内。
+
+Fold、agentgateway 和 ContextForge 可将 Relay 配置为上游，并使用各自的策略和审计控制。[核心报文流转](MCP-Relay-Whitepaper.md#core-request-flow) · [命名空间与互操作](MCP-Relay-Whitepaper.md#namespaces-and-interoperability)
 
 ## 安全考虑
 

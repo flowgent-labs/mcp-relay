@@ -17,7 +17,7 @@ MCP Relay connects MCP clients to host commands and named MCP upstreams through 
 
 ![MCP Relay architecture](docs/architecture/assets/mcp-relay-architecture.svg)
 
-[Architecture whitepaper](docs/architecture/MCP-Relay-Whitepaper.md) · [中文架构白皮书](docs/architecture/MCP-Relay-Whitepaper_ZH.md)
+[Architecture overview](docs/architecture.md)
 
 ## Quick Start
 
@@ -56,7 +56,7 @@ Set `relayer.transport.type: file` for a Bridge and Relay sharing a mailbox. The
 
 Set `relayer.transport.type: connect` and `relayer.transport.connect.listen` to run only the Relay. The listener accepts namespaced MCP POSTs and standard HTTP CONNECT requests for HTTPS authorities declared in `relayer.backends`. HTTPS traffic and its credentials stay inside the tunnel. `connect.timeout` bounds network MCP requests and opening a tunnel. Each namespaced MCP hop uses its configured `kind: relay` backend.
 
-The loader accepts legacy `queue`, `proxy`, `server.upstream`, `server.command`, and `relayer.server`. Legacy `transport.type: direct` with `server.listen` still starts the network listener. To migrate a network Proxy configured with `server_endpoint`, point the client at the destination Relay's listener. A matching canonical backend takes precedence. Both binaries default to `relay.yaml` in their working directories. [Core request flow and interoperability](docs/architecture.md)
+The loader accepts legacy `queue`, `proxy`, `server.upstream`, `server.command`, and `relayer.server`. Legacy `transport.type: direct` with `server.listen` still starts the network listener. To migrate a network Proxy configured with `server_endpoint`, point the client at the destination Relay's listener. A matching canonical backend takes precedence. Both binaries default to `relay.yaml` in their working directories. [Core request flow and interoperability](docs/architecture/MCP-Relay-Whitepaper.md#core-request-flow)
 
 ### Command permissions
 
@@ -89,7 +89,7 @@ New encrypted records use AES-256-CBC and HMAC-SHA-512 authentication. Upgrade b
 Run this standalone script with Bash and OpenSSL 3. It authenticates and decrypts current queue records to stdout and leaves the queue and offset files intact.
 
 ```sh
-bash /path/to/mcp-relay/pkg/transport/debug/queue-dump.sh /path/to/workspace/.cache/app.log
+bash /path/to/mcp-relay/docs/troubleshooting/filebased-dump.sh /path/to/workspace/.cache/app.log
 ```
 
 The script first uses its second argument or `MCP_RELAY_QUEUE_KEY`. It then searches the queue's directory and its ancestors for `.git/objects/k/relay.queue-key`, with the current workspace as a fallback for copied logs. Use `app.out` for responses. For a renamed file, pass its original type (`app.log` or `app.out`) after the key. The script reports and skips legacy AES-GCM records.

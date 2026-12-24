@@ -197,7 +197,7 @@ func TestEncryptedQueueDump(t *testing.T) {
 	if err != nil {
 		t.Skip("Bash is required")
 	}
-	script, err := filepath.Abs("debug/queue-dump.sh")
+	script, err := filepath.Abs(filepath.Join("..", "..", "docs", "troubleshooting", "filebased-dump.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
