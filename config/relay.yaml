@@ -18,13 +18,23 @@ relayer:
     # Enable forwarding by adding a named target.
     # sonarqube:
     #   kind: upstream
-    #   url: https://sonarqube.example.com/mcp
+    #   endpoint: https://sonarqube.example.com/mcp
+    #   # Authenticates SonarQube on the final hop from this Relay Server.
     #   auth_header: Authorization
     #   auth_env: SONAR_TOKEN
     #   strip_meta: false  # Preserve all original protocol metadata.
+    # clickhouse-mcp:
+    #   kind: upstream
+    #   endpoint: https://clickhouse-mcp.internal.example.com/mcp
+    #   # Authenticates ClickHouse on the final hop from this Relay Server.
+    #   auth_header: Authorization
+    #   auth_env: CLICKHOUSE_MCP_AUTHORIZATION
     # relay-west:
     #   kind: relay
     #   endpoint: https://relay-west.internal.example.com/mcp
+    #   # Optional credentials for this next-hop Relay connection.
+    #   auth_header: Authorization
+    #   auth_env: RELAY_WEST_AUTHORIZATION
     #   timeout: 45s
     direct-exec:
       kind: command

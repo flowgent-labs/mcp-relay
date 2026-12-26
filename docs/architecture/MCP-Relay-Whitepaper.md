@@ -71,7 +71,7 @@ The Bridge returns this response by ID. MCPFather can consume `result.structured
 1. OpenCode, Claude Code or Codex calls a virtual tool with `tools/call` and a name such as `direct-exec__pod_logs`.
 2. MCPFather validates input and evaluates the virtual tool. A Relay-bound step uses `tools/call`, a configured backend prefix and resolved arguments.
 3. With file transport, the Bridge passes the complete request and response through the shared mailbox across the sandbox boundary. With `transport.type: connect`, the host Relay accepts MCP Streamable HTTP POSTs and standard HTTP CONNECT on the same address. CONNECT tunnels TLS traffic to HTTPS authorities configured in `relayer.backends`. Relay can read JSON and request-scoped SSE from MCP backends.
-4. Relay splits `params.name` at the first configured namespace separator and checks its backend map. An `upstream` backend receives the remaining name at its configured MCP endpoint. A `relay` backend receives the remaining name at the next Relay. A local `command` backend validates the executable, argv, and environment before running the command from `params.arguments`. Both transports return the response under the original JSON-RPC ID.
+4. Relay splits `params.name` at the first configured namespace separator and checks its backend map. An `upstream` backend forwards the remaining name to its configured MCP endpoint. A `relay` backend forwards it to the next Relay. A local `command` backend validates the executable, argv, and environment before running the command from `params.arguments`. Both transports return the response under the original JSON-RPC ID.
 
 ### Namespaces and interoperability
 

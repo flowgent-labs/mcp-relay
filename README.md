@@ -50,6 +50,10 @@ Point MCPFather at `http://127.0.0.1:8080/` inside the VM. The whitepaper includ
 
 MCPFather or another MCP client sends `tools/call` with a name such as `sonarqube__issues`. Relay consumes the first prefix, looks it up in `relayer.backends`, and passes the remaining name to the configured backend. Additional Relay hops have their own backend prefixes. An unknown namespace returns JSON-RPC `-32602`. Protocol metadata accompanies the call. Endpoints and credentials are resolved from configuration.
 
+For example, `clickhouse-mcp__run_query` selects `relayer.backends.clickhouse-mcp` and invokes `run_query` at `relayer.backends.clickhouse-mcp.endpoint`. Use `endpoint` for upstream and next-hop Relay addresses. The loader accepts `url` as a legacy upstream spelling. MCPFather selects the upstream tool before sending the request. The file Bridge forwards the request unchanged.
+
+`relayer.backends.<name>.auth_env` supplies the complete header value for the endpoint this Relay Server calls. Configure the Bridge or CONNECT proxy credentials separately in the broker's Relay backend. The shared mailbox carries JSON-RPC bodies.
+
 Set `relayer.namespace_separator` to `"__"` (the default) or `"_"`. The setting applies to both tool discovery and dispatch. Match it with MCPFather's `namespace_separator` along each namespaced route. The server splits on the first separator and preserves the rest of the tool name.
 
 Set `relayer.transport.type: file` for a Bridge and Relay sharing a mailbox. The Bridge exposes `bridge.listen`, queues the full JSON-RPC body and correlates the response by ID. Its polling interval defaults to `relayer.transport.file.poll_interval`.

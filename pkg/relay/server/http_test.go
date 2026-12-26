@@ -42,11 +42,11 @@ func TestCONNECTRequiresHTTPSOrigins(t *testing.T) {
       listen: 127.0.0.1:8081
   backends:
     mcp:
-      url: %s
+      endpoint: %s
     identity:
-      url: %s
+      endpoint: %s
     plaintext:
-      url: %s
+      endpoint: %s
 `
 	path := filepath.Join(t.TempDir(), "relay.yaml")
 	if err := os.WriteFile(path, fmt.Appendf(nil, config, upstream.URL, issuer.URL, plaintext.URL), 0600); err != nil {

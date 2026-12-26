@@ -70,7 +70,7 @@ Bridge 按 ID 返回这条响应。MCPFather 可在 VM 中使用 `result.structu
 
 Relay 按 `relayer.namespace_separator` 拆分 `params.name` 的首个前缀，从 `relayer.backends` 选择下一跳 Relay、上游 MCP 或本地命令。文件模式下，Bridge 通过共享邮箱跨沙箱传递完整请求和响应。CONNECT 模式下，宿主机 Relay 在同一个监听地址接收 MCP Streamable HTTP POST，并为配置允许的 HTTPS 目标建立 HTTP CONNECT 隧道。两种模式都保留原始 JSON-RPC ID。
 
-每一跳只消费一个命名空间。默认用 `__` 分隔，例如 `relay-west__clickhouse__run_query` 到下一跳变为 `clickhouse__run_query`，再由上游接收 `run_query`。需要单下划线时可设置 `relayer.namespace_separator: "_"`。后端名不能包含当前分隔符，也不能以下划线结尾。协议元数据保留在 `_meta` 内。
+每一跳只消费一个命名空间。默认用 `__` 分隔，例如 `relay-west__clickhouse-mcp__run_query` 到下一跳变为 `clickhouse-mcp__run_query`，最后由 ClickHouse MCP 接收 `run_query`。需要单下划线时可设置 `relayer.namespace_separator: "_"`。后端名不能包含当前分隔符，也不能以下划线结尾。协议元数据保留在 `_meta` 内。
 
 Fold、agentgateway 和 ContextForge 可将 Relay 配置为上游，并使用各自的策略和审计控制。[核心报文流转](MCP-Relay-Whitepaper.md#core-request-flow) · [命名空间与互操作](MCP-Relay-Whitepaper.md#namespaces-and-interoperability)
 
