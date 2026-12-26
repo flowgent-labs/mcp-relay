@@ -3,12 +3,12 @@ set -euo pipefail
 
 test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 
-proxy_ref="${IMAGE_PREFIX}-proxy@${PROXY_DIGEST}"
+bridge_ref="${IMAGE_PREFIX}-bridge@${BRIDGE_DIGEST}"
 server_ref="${IMAGE_PREFIX}-server@${SERVER_DIGEST}"
 registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
 chart="mcp-relay-charts-${CHART_VERSION}.tgz"
 
-proxy_index=$(docker buildx imagetools inspect "$proxy_ref" --raw)
+bridge_index=$(docker buildx imagetools inspect "$bridge_ref" --raw)
 server_index=$(docker buildx imagetools inspect "$server_ref" --raw)
 
 platform_digest() {
@@ -19,13 +19,13 @@ platform_digest() {
 }
 
 for platform in linux/amd64 linux/arm64; do
-  proxy_digest=$(platform_digest "${platform#linux/}" <<<"$proxy_index")
+  bridge_digest=$(platform_digest "${platform#linux/}" <<<"$bridge_index")
   server_digest=$(platform_digest "${platform#linux/}" <<<"$server_index")
-  proxy_platform_ref="${IMAGE_PREFIX}-proxy@$proxy_digest"
+  bridge_platform_ref="${IMAGE_PREFIX}-bridge@$bridge_digest"
   server_platform_ref="${IMAGE_PREFIX}-server@$server_digest"
-  docker pull --platform "$platform" "$proxy_platform_ref"
+  docker pull --platform "$platform" "$bridge_platform_ref"
   docker pull --platform "$platform" "$server_platform_ref"
-  MCP_RELAY_TEST_PLATFORM="$platform" make test-it PROXY_IMAGE="$proxy_platform_ref" SERVER_IMAGE="$server_platform_ref"
+  MCP_RELAY_TEST_PLATFORM="$platform" make test-it BRIDGE_IMAGE="$bridge_platform_ref" SERVER_IMAGE="$server_platform_ref"
 done
 
 work=$(mktemp -d)
@@ -37,11 +37,11 @@ mkdir -p dist
 helm package "$work/chart" --destination dist --version "$CHART_VERSION" --app-version "$DIRTY_TAG"
 helm lint "dist/$chart"
 helm template mcp-relay "dist/$chart" >"$work/rendered.yaml"
-for role in proxy server; do
+for role in bridge server; do
   grep -F "image: \"${IMAGE_PREFIX}-${role}:${DIRTY_TAG}\"" "$work/rendered.yaml" >/dev/null
 done
 
-docker buildx imagetools create --tag "${IMAGE_PREFIX}-proxy:${DIRTY_TAG}" "$proxy_ref"
+docker buildx imagetools create --tag "${IMAGE_PREFIX}-bridge:${DIRTY_TAG}" "$bridge_ref"
 docker buildx imagetools create --tag "${IMAGE_PREFIX}-server:${DIRTY_TAG}" "$server_ref"
 printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 helm push "dist/$chart" "oci://$registry"
@@ -50,6 +50,6 @@ chart_sha=$(sha256sum "dist/$chart" | awk '{print $1}')
 jq -n --arg head "$HEAD_SHA" --arg source "$SOURCE_SHA" --argjson pr "$PR" \
   --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
   --arg tag "$DIRTY_TAG" --arg version "$CHART_VERSION" --arg chart_sha "$chart_sha" \
-  --arg proxy "$PROXY_DIGEST" --arg server "$SERVER_DIGEST" \
+  --arg bridge "$BRIDGE_DIGEST" --arg server "$SERVER_DIGEST" \
   '{head_sha:$head, source_sha:$source, pr:$pr, run_id:$run, run_attempt:$attempt, dirty_tag:$tag,
-    chart_version:$version, chart_sha256:$chart_sha, images:{proxy:$proxy, server:$server}}' >dist/source.json
+    chart_version:$version, chart_sha256:$chart_sha, images:{bridge:$bridge, server:$server}}' >dist/source.json

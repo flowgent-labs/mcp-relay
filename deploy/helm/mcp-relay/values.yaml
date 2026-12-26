@@ -17,5 +17,6 @@ queueKeySecret: ""
 # Optional Secret containing the upstream authentication environment variables.
 upstreamSecret: ""
 
-# Additional relay.yaml fields. The chart supplies its own mount and bind paths.
+# Additional relay.yaml fields for file transport. The chart supplies the host
+# mailbox path and the Bridge listen address.
 relayConfig: {}

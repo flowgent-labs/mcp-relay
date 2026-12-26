@@ -1,0 +1,74 @@
+logging:
+  level: INFO  # INFO logs the full argv. DEBUG also includes captured stdout and stderr.
+
+# Shared configuration for Relay and the optional file Bridge.
+relayer:
+  namespace_separator: "__"  # Use "_" for single-underscore peers.
+  transport:
+    type: file  # file | connect
+    file:
+      encrypt_key: ''  # Empty uses MCP_RELAY_QUEUE_KEY or the host-generated workspace key file.
+      poll_interval: 500ms
+      mbox_vm_path: "/workspace/.cache"  # Absolute mailbox path inside the VM mount.
+      mbox_host_path: 'C:\workspace\my-projects\.cache'  # Absolute mailbox path on the host.
+    connect:
+      listen: "127.0.0.1:8081"  # Used when transport.type is connect.
+      timeout: 60s
+  backends:
+    # Enable forwarding by adding a named target.
+    # sonarqube:
+    #   kind: upstream
+    #   endpoint: https://sonarqube.example.com/mcp
+    #   # Authenticates SonarQube on the final hop from this Relay Server.
+    #   auth_header: Authorization
+    #   auth_env: SONAR_TOKEN
+    #   strip_meta: false  # Preserve all original protocol metadata.
+    # clickhouse-mcp:
+    #   kind: upstream
+    #   endpoint: https://clickhouse-mcp.internal.example.com/mcp
+    #   # Authenticates ClickHouse on the final hop from this Relay Server.
+    #   auth_header: Authorization
+    #   auth_env: CLICKHOUSE_MCP_AUTHORIZATION
+    # relay-west:
+    #   kind: relay
+    #   endpoint: https://relay-west.internal.example.com/mcp
+    #   # Optional credentials for this next-hop Relay connection.
+    #   auth_header: Authorization
+    #   auth_env: RELAY_WEST_AUTHORIZATION
+    #   timeout: 45s
+    direct-exec:
+      kind: command
+      timeout: 30s
+      file_max_bytes: 134217728  # 128 MiB
+      permissions:
+        prefix_envs: ["KUBE_", "KUBECONFIG"]
+        # An explicit allow list replaces the defaults. Use [] to disable commands.
+        allow:
+          - "Bash(kubectl *)"
+          - "Bash(gcloud *)"
+          - "Bash(make *)"
+          - "Bash(cargo build *)"
+          - "Bash(cargo check *)"
+          - "Bash(cargo test *)"
+          - "Bash(go *)"
+          - "Bash(java *)"
+          - "Bash(mvn *)"
+          - "Bash(mvnw *)"
+          - "Bash(gradle *)"
+          - "Bash(gradlew *)"
+          - "WebFetch(domain:github.com)"
+        deny:
+          - "Read(.credentials)"
+          - "Read(./.env)"
+          - "Read(./.env.*)"
+          - "Read(./secrets/**)"
+          - "Read(.claude/settings.json)"
+      # Per-executable flag lists replace the default flag list, where present.
+      # allowed_flags:
+      #   my-command: ["--project", "--format"]
+
+# Run the Bridge in the sandbox or VM when transport.type is file.
+bridge:
+  listen: '127.0.0.1:8080'
+  timeout: 60s
+  poll_interval: 500ms  # Omit to inherit transport.file.poll_interval.

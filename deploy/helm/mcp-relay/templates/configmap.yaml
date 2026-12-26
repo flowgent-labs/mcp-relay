@@ -1,8 +1,23 @@
-{{- $vmPath := default "/workspace/.cache" (get (default dict .Values.relayConfig.queue) "mbox_vm_path") }}
+{{- $config := deepCopy .Values.relayConfig }}
+{{- $relayer := default dict $config.relayer }}
+{{- $transport := default dict $relayer.transport }}
+{{- if ne (default "file" $transport.type) "file" }}
+{{- fail "this chart deploys the file transport with its Bridge" }}
+{{- end }}
+{{- $file := mergeOverwrite (default dict $config.queue) (default dict $transport.file) }}
+{{- $bridge := mergeOverwrite (default dict $config.proxy) (default dict $relayer.proxy) (default dict $config.bridge) }}
+{{- $vmPath := default "/workspace/.cache" $file.mbox_vm_path }}
 {{- $relative := trimPrefix "/workspace/" $vmPath }}
-{{- $config := mergeOverwrite (deepCopy .Values.relayConfig) (dict
-    "queue" (dict "mbox_host_path" (printf "/projects/%s/%s" .Values.project $relative))
-    "proxy" (dict "listen" (printf "0.0.0.0:%d" (int .Values.service.port)))) }}
+{{- $_ := set $file "mbox_host_path" (printf "/projects/%s/%s" .Values.project $relative) }}
+{{- $_ := set $bridge "listen" (printf "0.0.0.0:%d" (int .Values.service.port)) }}
+{{- $_ := set $transport "type" "file" }}
+{{- $_ := set $transport "file" $file }}
+{{- $_ := set $relayer "transport" $transport }}
+{{- $_ := unset $relayer "proxy" }}
+{{- $_ := set $config "relayer" $relayer }}
+{{- $_ := set $config "bridge" $bridge }}
+{{- $_ := unset $config "proxy" }}
+{{- $_ := unset $config "queue" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

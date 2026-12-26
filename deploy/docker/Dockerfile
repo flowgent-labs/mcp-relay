@@ -8,8 +8,8 @@ WORKDIR /src
 COPY go.mod go.work ./
 COPY pkg/ pkg/
 RUN export CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    && go build -trimpath -o /out/mcp-relay-proxy ./pkg/proxy \
-    && go build -trimpath -o /out/mcp-relay-server ./pkg/server
+    && go build -trimpath -o /out/mcp-relay-bridge ./pkg/bridge \
+    && go build -trimpath -o /out/mcp-relay-server ./pkg/relay/server
 
 FROM ${RUNTIME_IMAGE} AS runtime
 RUN apk add --no-cache ca-certificates git \
@@ -18,11 +18,11 @@ RUN apk add --no-cache ca-certificates git \
 ENV HOME=/home/relay
 WORKDIR /workspace
 
-FROM runtime AS proxy
-COPY --from=build /out/mcp-relay-proxy /usr/local/bin/
+FROM runtime AS bridge
+COPY --from=build /out/mcp-relay-bridge /usr/local/bin/
 USER 10001:10001
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/mcp-relay-proxy"]
+ENTRYPOINT ["/usr/local/bin/mcp-relay-bridge"]
 
 FROM runtime AS server
 RUN apk add --no-cache bash findutils grep

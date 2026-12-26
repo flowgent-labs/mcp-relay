@@ -22,13 +22,41 @@ const (
 	defaultMboxVMPath   = VMProjectRoot + "/.cache"
 	defaultMboxHostPath = `C:\workspace\my-projects\.cache`
 	defaultPollInterval = Duration(500 * time.Millisecond)
+	defaultHTTPTimeout  = Duration(60 * time.Second)
 )
 
 type Config struct {
-	Queue   QueueConfig   `json:"queue"`
-	Proxy   ProxyConfig   `json:"proxy"`
-	Server  ServerConfig  `json:"server"`
-	Logging LoggingConfig `json:"logging"`
+	Queue   QueueConfig    `json:"queue"`
+	Proxy   ProxyConfig    `json:"proxy"`
+	Server  ServerConfig   `json:"server"`
+	Logging LoggingConfig  `json:"logging"`
+	Relayer *RelayerConfig `json:"relayer,omitempty"`
+	Bridge  *ProxyConfig   `json:"bridge,omitempty"`
+}
+
+type RelayerConfig struct {
+	NamespaceSeparator string                   `json:"namespace_separator"`
+	Transport          RelayTransportConfig     `json:"transport"`
+	Backends           map[string]BackendConfig `json:"backends"`
+	Proxy              *ProxyConfig             `json:"proxy"`  // Legacy configuration.
+	Server             *ServerConfig            `json:"server"` // Legacy configuration.
+}
+
+type RelayTransportConfig struct {
+	Type    string             `json:"type"`
+	File    *QueueConfig       `json:"file"`
+	Connect RelayConnectConfig `json:"connect"`
+	Direct  RelayDirectConfig  `json:"direct"` // Legacy configuration.
+}
+
+type RelayConnectConfig struct {
+	Listen  string   `json:"listen"`
+	Timeout Duration `json:"timeout"`
+}
+
+type RelayDirectConfig struct {
+	Timeout      Duration `json:"timeout"`
+	PollInterval Duration `json:"poll_interval"` // Accepted in legacy YAML.
 }
 
 type LoggingConfig struct {
@@ -50,8 +78,13 @@ type ProxyConfig struct {
 }
 
 type ServerConfig struct {
-	Upstream UpstreamConfig `json:"upstream"`
-	Command  CommandConfig  `json:"command"`
+	NamespaceSeparator string                   `json:"namespace_separator"`
+	Listen             string                   `json:"listen"`
+	Upstream           UpstreamConfig           `json:"upstream"`
+	Command            CommandConfig            `json:"command"`
+	Backends           map[string]BackendConfig `json:"backends"`
+	HTTPTimeout        Duration                 `json:"-"`
+	effectiveBackends  map[string]BackendConfig
 }
 
 type UpstreamConfig struct {
@@ -62,17 +95,24 @@ type UpstreamConfig struct {
 
 type UpstreamEndpoint struct {
 	URL        string `json:"url"`
+	Endpoint   string `json:"endpoint"`
 	AuthHeader string `json:"auth_header"`
 	AuthEnv    string `json:"auth_env"`
 	AuthValue  string `json:"auth_value"`
 	StripMeta  *bool  `json:"strip_meta"`
+	Auth       struct {
+		Header string `json:"header"`
+		Env    string `json:"env"`
+		Value  string `json:"value"`
+	} `json:"auth"`
 }
 
 type CommandConfig struct {
-	Permissions  permission.Config   `json:"permissions"`
-	AllowedFlags map[string][]string `json:"allowed_flags"`
-	Timeout      Duration            `json:"timeout"`
-	FileMaxBytes int64               `json:"file_max_bytes"`
+	AllowExecutables []string            `json:"allow_executables"`
+	Permissions      permission.Config   `json:"permissions"`
+	AllowedFlags     map[string][]string `json:"allowed_flags"`
+	Timeout          Duration            `json:"timeout"`
+	FileMaxBytes     int64               `json:"file_max_bytes"`
 }
 
 // CommandPolicy holds the defensive defaults for an executable.
@@ -149,10 +189,13 @@ func applyConfigDefault(cfg any) {
 			c.Proxy.Listen = "127.0.0.1:8080"
 		}
 		if c.Proxy.Timeout == 0 {
-			c.Proxy.Timeout = Duration(60 * time.Second)
+			c.Proxy.Timeout = defaultHTTPTimeout
 		}
 		if c.Proxy.PollInterval == 0 {
 			c.Proxy.PollInterval = c.Queue.PollInterval
+		}
+		if c.Server.HTTPTimeout == 0 {
+			c.Server.HTTPTimeout = defaultHTTPTimeout
 		}
 		applyConfigDefault(&c.Server.Upstream)
 		applyConfigDefault(&c.Server.Command)
@@ -165,6 +208,18 @@ func applyConfigDefault(cfg any) {
 			c.StripMeta = &strip
 		}
 	case *UpstreamEndpoint:
+		if c.URL == "" {
+			c.URL = c.Endpoint
+		}
+		if c.AuthHeader == "" {
+			c.AuthHeader = c.Auth.Header
+		}
+		if c.AuthEnv == "" {
+			c.AuthEnv = c.Auth.Env
+		}
+		if c.AuthValue == "" {
+			c.AuthValue = c.Auth.Value
+		}
 		if c.AuthHeader == "" {
 			c.AuthHeader = "Authorization"
 		}
@@ -177,6 +232,14 @@ func applyConfigDefault(cfg any) {
 		}
 		if c.Permissions.PrefixEnvs == nil {
 			c.Permissions.PrefixEnvs = []string{"KUBE_", "KUBECONFIG"}
+		}
+		if c.Permissions.Allow == nil && c.AllowExecutables != nil {
+			c.Permissions.Allow = make([]string, 0, len(c.AllowExecutables)*3)
+			for _, executable := range c.AllowExecutables {
+				for _, shell := range []string{"Bash", "PowerShell", "WinDOS"} {
+					c.Permissions.Allow = append(c.Permissions.Allow, shell+"("+executable+" *)")
+				}
+			}
 		}
 		if c.Permissions.Allow == nil {
 			c.Permissions.Allow = []string{
@@ -296,10 +359,21 @@ func LoadConfig(path, defaultPath string, cfg any) error {
 }
 
 func finalizeConfig(cfg any) error {
+	if c, ok := cfg.(*Config); ok {
+		if err := c.applyRelayer(); err != nil {
+			return err
+		}
+		if c.Bridge != nil {
+			c.Proxy = *c.Bridge
+		}
+		backends, err := c.Server.EffectiveBackends()
+		if err != nil {
+			return err
+		}
+		c.Server.effectiveBackends = backends
+	}
 	applyConfigDefault(cfg)
 	switch c := cfg.(type) {
-	case *Config:
-		return validateCommandPermissions(c.Server.Command)
 	case *CommandConfig:
 		return validateCommandPermissions(*c)
 	default:
